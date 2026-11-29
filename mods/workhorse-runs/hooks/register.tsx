@@ -2,7 +2,7 @@
 // ABOUTME: While one runs, a green wh badge sits in the prompt footer, its arrows swapping while the copy syncs, then a spinner while the job runs;
 // ABOUTME: the band above the prompt names each run with a bar of how far along its typical time it is and a Stop button,
 // ABOUTME: and a toast marks a long or BLOCKED end; /workhorses opens a pane of each workhorse's load and the runs going on it,
-// ABOUTME: from wh hosts --json, with a switch that hides or shows the band in every session.
+// ABOUTME: from wh hosts --json, with a switch that hides or shows the band, kept for the sessions started after.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
@@ -41,7 +41,7 @@ const WALK_CELLS = 3
 const EIGHTHS = ['', '▏', '▎', '▍', '▌', '▋', '▊', '▉']
 const FILL = '█'
 const TRACK = '░'
-// The store's key for whether the band shows: 'hidden' or 'shown', the same in every session.
+// The store's key for whether the band shows: 'hidden' or 'shown', read when a session starts.
 const BAND_KEY = 'band'
 // Powerline half circles (Nerd Fonts) drawn in the green give the badge rounded ends.
 const ROUND_LEFT = '\ue0b6'
@@ -686,13 +686,14 @@ export const register: Register = on => {
         started.clear()
         from = 0
         // Each read ends at its last whole line and the next starts after it. The last read ends inside the
-        // line the tail starts on, so the tail starts at that line. A full read with no line end in it (one
-        // line longer than a read) is passed over, its rest read as a line that is not whole.
+        // line the tail starts on, so the tail starts at that line, when the tail read then still fits one
+        // read. A longer piece with no line end in it (a line longer than a read) is passed over, its rest
+        // read as a line that is not whole.
         while (size - from > TAIL_BYTES) {
           const length = Math.min(READ_BYTES, size - TAIL_BYTES - from)
           const before = await $.fs.read(path, { offset: from, length })
           const whole = before.slice(0, before.lastIndexOf('\n') + 1)
-          if (whole === '' && length < READ_BYTES) break
+          if (whole === '' && length <= READ_BYTES - TAIL_BYTES) break
           const older = parseEntries(whole)
           recordPasses(older.entries, started, history, sessionDir)
           unreadable += older.unreadable

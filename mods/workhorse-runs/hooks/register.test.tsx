@@ -687,3 +687,18 @@ test('a pass whose end line lies across the start of the 256 KB tail still count
   expect(await bandNow($)).toEqual([`gamma 0:11 █▏${'░'.repeat(10)} 10% · demo · sleep 300`])
   expect(state.logs.filter(line => line.includes('left out'))).toEqual([])
 })
+
+test('a line longer than a read across the start of the tail is left out, and the runs going still show', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const state = world(on)
+  // A 3.95 MB line, as a corrupted log might hold, whose end lies inside the last 256 KB.
+  const huge = end('x'.repeat(3_950_000), 500, 0) + '\n'
+  let filler = ''
+  while (new TextEncoder().encode(filler).length < 250_000) filler += end('other', 500, 0) + '\n'
+  state.log = huge + filler + start('now', 4291, 990) + '\n' + synced('now', 995) + '\n'
+  state.live.add(4291)
+  await $.session.start({ cwd: '/repo/demo', surface: 'terminal', isInteractive: true })
+  await clock.advance(1_000)
+  expect(await bandNow($)).toEqual([`gamma 0:11 ${walking(7)} · demo · sleep 300`])
+  expect(state.logs.filter(line => line.includes('left out'))).toEqual([`workhorses: left out 1 line of ${LOG} that is not one whole JSON object`])
+})
