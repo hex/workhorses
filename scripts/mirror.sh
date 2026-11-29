@@ -95,8 +95,9 @@ run_log=$HOME/.local/state/workhorse/runs.jsonl
 read_run_log() {
   local lines skipped
   [ -f "$run_log" ] || return 0
-  # Whole, the log reads in one pass; only a log that does not is read line by line.
-  if lines=$(jq -c 'if type == "object" then . else error("not an object") end' "$run_log" 2>/dev/null); then
+  # A log of one object a line reads in one pass; any other is read line by line.
+  if lines=$(jq -c 'if type == "object" then . else error("not an object") end' "$run_log" 2>/dev/null) &&
+    [ "$(grep -c . <<<"$lines")" = "$(grep -c '[^[:space:]]' "$run_log")" ]; then
     [ -z "$lines" ] || printf '%s\n' "$lines"
     return 0
   fi

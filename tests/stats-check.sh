@@ -130,14 +130,24 @@ got
 $out"
 echo "ok   wh stats --json gives the same numbers as one JSON object, null where a host has no times"
 
-# A line cut short, as when the machine stopped while wh wrote it, and the next line written after it;
-# a line that is JSON but no object; a blank line, which is no line of the log at all.
-printf '{"event":"start","id":"t1","at":%s' "$t" >>"$log"
-line --argjson at $((t + 1)) '{event: "end", id: "t1", at: $at, exit: 0}'
+# A line that is JSON but no object, and a blank line, which is no line of the log at all.
 printf '5\n\n' >>"$log"
 stats --since 7d --json
+[ "$code" = 0 ] && [ "$out" = "wh: left out 1 line of $log that is not one whole JSON object
+$want" ] || fail "wh stats with a line holding no object: exit $code, wanted the report of before and the line left out, got
+$out"
+# A line cut short, as when the machine stopped while wh wrote it, and the next line written after it;
+# then two objects on one line.
+printf '{"event":"start","id":"t1","at":%s' "$t" >>"$log"
+line --argjson at $((t + 1)) '{event: "end", id: "t1", at: $at, exit: 0}'
+stats --since 7d --json
 [ "$code" = 0 ] && [ "$out" = "wh: left out 2 lines of $log that are not one whole JSON object
-$want" ] || fail "wh stats with a line cut short: exit $code, wanted the report of before and the line left out, got
+$want" ] || fail "wh stats with a line cut short: exit $code, wanted the report of before and two lines left out, got
+$out"
+printf '{"event":"start","id":"t2","at":%s}{"event":"end","id":"t2","at":%s,"exit":0}\n' "$t" "$t" >>"$log"
+stats --since 7d --json
+[ "$code" = 0 ] && [ "$out" = "wh: left out 3 lines of $log that are not one whole JSON object
+$want" ] || fail "wh stats with two objects on a line: exit $code, wanted the report of before and three lines left out, got
 $out"
 echo "ok   wh stats leaves out a line of the run log cut short or holding no JSON object, and says how many"
 

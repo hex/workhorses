@@ -17,14 +17,15 @@ take_check_lock() {
       exit 1
     fi
     # A run writes its pid right after it makes the lock, so a lock with no pid is a run starting.
-    if [ -z "$holder" ] && [ -z "$(find "$lock" -maxdepth 0 -mmin +1)" ]; then
+    # Another waiter may remove the lock between these reads; find then finds nothing, and the loop goes on.
+    if [ -z "$holder" ] && [ -d "$lock" ] && [ -z "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
       echo "$1: another run of it is starting on this machine, so this one stops; if none is, remove $lock" >&2
       exit 1
     fi
     # Stale. Waiters take it over one at a time, and each removes it only while it still holds what
     # that waiter found, so none removes a lock another waiter has just taken.
     if mkdir "$lock.takeover" 2>/dev/null; then
-      if [ "$(cat "$lock/pid" 2>/dev/null || true)" = "$holder" ] && { [ -n "$holder" ] || [ -n "$(find "$lock" -maxdepth 0 -mmin +1)" ]; }; then
+      if [ "$(cat "$lock/pid" 2>/dev/null || true)" = "$holder" ] && { [ -n "$holder" ] || [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
         rm -rf "$lock"
       fi
       rmdir "$lock.takeover"

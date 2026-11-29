@@ -29,8 +29,10 @@ base=$(git rev-parse HEAD)
 # Runs the hook for one ref line, pushed to the remote named $5 (origin by default; a URL when the push
 # named one), and compares its stderr and exit code.
 expect_hook() {
-  local label=$1 want=$2 want_code=$3 line=$4 remote=${5:-origin} out code=0
-  out=$(printf '%s\n' "$line" | "$hook" "$remote" "$scratch/remote.git" 2>&1) || code=$?
+  local label=$1 want=$2 want_code=$3 line=$4 out code=0
+  # Git gives the hook the remote's name and its URL, or a URL pushed to twice.
+  local name=${5:-origin} url=${5:-$scratch/remote.git}
+  out=$(printf '%s\n' "$line" | "$hook" "$name" "$url" 2>&1) || code=$?
   [ "$code" = "$want_code" ] && [ "$out" = "$want" ] || fail "$label: wanted exit $want_code and '$want', got exit $code and '$out'"
   echo "ok   $label"
 }
@@ -51,8 +53,23 @@ expect_hook "a push of a commit another author made, another committer committed
   "refs/heads/main $head refs/heads/main $base"
 expect_hook "a new branch or tag is checked against what the remote has, not its whole history" "$want" 1 \
   "refs/tags/v1 $head refs/tags/v1 $zero"
-expect_hook "a new ref pushed to a URL is checked against every remote-tracking branch" "$want" 1 \
+expect_hook "a new ref pushed to a remote's URL is checked against that remote's branches" "$want" 1 \
   "refs/heads/topic $head refs/heads/topic $zero" "$scratch/remote.git"
+# Another remote's branch holding a commit is no reason to let it through to this one.
+git init -q --bare "$scratch/fork.git"
+git remote add fork "$scratch/fork.git"
+git push -q --no-verify fork HEAD:refs/heads/theirs
+git fetch -q fork
+expect_hook "a new ref pushed to a URL no remote has is checked against its whole history" "pre-push: refusing to push commits that hex <hex@users.noreply.github.com> did not both author and commit:
+  $(git rev-parse --short "$base") author ann <ann@example.com>, committer ann <ann@example.com>: old work
+$(sed 1d <<<"$want")" 1 "refs/heads/topic $head refs/heads/topic $zero" "$scratch/elsewhere.git"
+expect_hook "a new ref pushed to origin is not let through because another remote holds it" "$want" 1 \
+  "refs/heads/topic $head refs/heads/topic $zero"
+git -c user.name=jane -c user.email=jane.roe@example.com tag -a -m "jane's tag" v2 "$base"
+expect_hook "an annotated tag that another tagger made is refused" "pre-push: refusing to push a tag that hex <hex@users.noreply.github.com> did not make:
+  v2 tagger jane <jane.roe@example.com>
+Re-author each, for the last commit: git -c user.name=hex -c user.email=hex@users.noreply.github.com commit --amend --no-edit --reset-author" 1 \
+  "refs/tags/v2 $(git rev-parse v2) refs/tags/v2 $zero"
 expect_hook "a deletion carries no commits and goes ahead" "" 0 "(delete) $zero refs/heads/old $base"
 
 echo "all author checks passed"

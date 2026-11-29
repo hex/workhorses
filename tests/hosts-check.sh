@@ -137,6 +137,9 @@ rm "$config/hosts"
   ln -s "$config/renamed" "$WORKHORSES_CONFIG_DIR"
   expect_load "a config folder that is a link to nothing, as after its folder was renamed, names where the link points" \
   "workhorses: $config/link is a link to $config/renamed, which does not exist; point it at the folder that holds the hosts file"
+  WORKHORSES_CONFIG_DIR=$config/link//
+  expect_load "a config folder written with trailing slashes is named without them" \
+  "workhorses: $config/link is a link to $config/renamed, which does not exist; point it at the folder that holds the hosts file"
 )
 printf '%s\n' "gamma g x86_64 6 16" >"$config/hosts"
 
