@@ -13,8 +13,8 @@ A release takes two scripts. The first changes only this clone. The second publi
    - refreshes the plugin in Claude Code, Codex, pi, OpenCode, Antigravity and GitHub Copilot,
      skipping any agent not installed here
 
-Without a notes file, `publish.sh` pushes and refreshes the installs, then prints the
-`gh release create` command to run once you have written the notes.
+Without a notes file, `publish.sh` pushes, prints the `gh release create` command to run once you
+have written the notes, and then refreshes the installs.
 
 `.githooks/pre-push` checks every push for the same authorship. To have git run it on each push in a
 clone, run `git config core.hooksPath .githooks` once in that clone.

@@ -4,7 +4,7 @@ This file lists the notable changes to workhorses, called claude-workhorses befo
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 `YYYY.M.BUILD`, where `BUILD` resets each month.
 
-## Unreleased
+## 2026.11.18
 
 ### Added
 - `scripts/publish.sh` publishes a release that `scripts/release.sh` tagged. It pushes `main` and the
@@ -15,7 +15,7 @@ This file lists the notable changes to workhorses, called claude-workhorses befo
   with the percent after it; a run with no typical time gets a block that walks across the bar.
 - The `/workhorses` pane has a Hide band / Show band switch. Sessions started after keep it; one already open keeps its band until it restarts.
 - `.githooks/pre-push` refuses a push carrying a commit that `hex <hex@users.noreply.github.com>` did not
-  both author and commit. `publish.sh` runs it before it pushes.
+  both author and commit, or an annotated tag that hex did not make. `publish.sh` runs it before it pushes.
 
 ### Changed
 - `scripts/release.sh` no longer refreshes the Claude Code install. It ran before the push, so the

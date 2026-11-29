@@ -288,7 +288,8 @@ on them ([Run metrics](#run-metrics)). The mod reads that log and shows the runs
   Hide band and Show band switch the band off and on, in this session and in every session started
   after; a session already open keeps its band until it restarts. The badge stays either way.
 
-The mod makes no network calls of its own and writes no files. Only its Stop buttons and the
+The mod makes no network calls of its own. The one file it writes is its store in Claude Code's
+configuration folder, which keeps whether the band shows. Only its Stop buttons and the
 `/workhorses` pane run `wh`, which reaches the hosts over ssh; with the pane closed or behind another
 pane, the mod runs no `wh hosts`. It reads the log once a second. While it shows a
 run, it runs `ps -o pid=,command= -p <pids>` every 15 seconds and drops a run whose `mirror.sh` has
