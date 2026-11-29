@@ -8,13 +8,21 @@ usage() { echo "usage: scripts/publish.sh <tag, such as v2026.11.18> [<release n
 die() { echo "publish.sh: $*" >&2; exit 1; }
 [ $# -ge 1 ] && [ $# -le 2 ] && [[ $1 =~ ^v[0-9]{4}\.[0-9]{1,2}\.[0-9]+$ ]] || usage
 tag=$1 notes=${2:-}
-[ -z "$notes" ] || [ -f "$notes" ] || die "no notes file at $notes"
+if [ -n "$notes" ]; then
+  [ -f "$notes" ] || die "no notes file at $notes"
+  # The path is read from the folder publish.sh was started in, before it moves to the repository.
+  notes=$(cd "$(dirname "$notes")" && pwd -P)/$(basename "$notes")
+fi
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 [ "$(git branch --show-current)" = main ] || die "publish from main; this checkout is on $(git branch --show-current)"
 git rev-parse -q --verify "refs/tags/$tag" >/dev/null || die "no tag $tag; scripts/release.sh makes it"
 [ "$(git rev-parse "$tag^{commit}")" = "$(git rev-parse HEAD)" ] || die "$tag is not main's last commit"
+# Antigravity installs from this checkout, so it must hold the release and nothing else.
+[ -z "$(git status --porcelain --untracked-files=no)" ] || die "the checkout has uncommitted changes to tracked files; commit or stash them first"
 git fetch -q origin main
+git merge-base --is-ancestor origin/main main ||
+  die "origin's main has commits this main lacks; bring them in and tag again before publishing"
 
 # The pre-push hook refuses commits that hex did not both author and commit. core.hooksPath may not
 # point at it in this clone, so it runs here too, before anything leaves this machine.
@@ -23,7 +31,8 @@ printf 'refs/heads/main %s refs/heads/main %s\nrefs/tags/%s %s refs/tags/%s %s\n
   "$(git rev-parse main)" "$(git rev-parse origin/main)" "$tag" "$(git rev-parse "$tag")" "$tag" "$zero" |
   .githooks/pre-push origin "$(git remote get-url origin)"
 
-git push origin main "$tag"
+# Atomic: either both refs land or neither does, so the tag never goes out without its main.
+git push --atomic origin main "$tag"
 # A push that timed out may still have landed, and one that said it landed is read back either way.
 remote=$(git ls-remote origin refs/heads/main "refs/tags/$tag")
 [ "$(awk '$2 == "refs/heads/main" { print $1 }' <<<"$remote")" = "$(git rev-parse main)" ] ||

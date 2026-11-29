@@ -5,22 +5,25 @@ set -euo pipefail
 
 # The repository is public, so a commit made with another identity (a Codex job's, with a work
 # address) would publish that address.
-allowed=hex@users.noreply.github.com
+address=hex@users.noreply.github.com allowed="hex <hex@users.noreply.github.com>"
 zero=0000000000000000000000000000000000000000
 bad=""
 # Git gives one line a ref: local ref, local commit, remote ref, remote commit; $1 is the remote's name.
 while read -r _ local_sha _ remote_sha; do
   [ "$local_sha" != "$zero" ] || continue
-  if [ "$remote_sha" = "$zero" ]; then range=("$local_sha" --not --remotes="$1")
-  else range=("$remote_sha..$local_sha"); fi
-  bad+=$(git log --reverse --format='%h%x09%ae%x09%ce%x09%s' "${range[@]}" |
+  # A new ref holds the commits that the remote's branches lack; a push to a URL names no remote, so
+  # every remote-tracking branch stands in.
+  if [ "$remote_sha" != "$zero" ]; then range=("$remote_sha..$local_sha")
+  elif git remote | grep -qxF -- "$1"; then range=("$local_sha" --not --remotes="$1")
+  else range=("$local_sha" --not --remotes); fi
+  bad+=$(git log --reverse --format='%h%x09%an <%ae>%x09%cn <%ce>%x09%s' "${range[@]}" |
     awk -F '\t' -v ok="$allowed" '$2 != ok || $3 != ok { printf "  %s author %s, committer %s: %s\n", $1, $2, $3, $4 }')$'\n'
 done
 bad=$(printf '%s' "$bad" | awk 'NF && !seen[$0]++')
 [ -n "$bad" ] || exit 0
 {
-  echo "pre-push: refusing to push commits that hex <$allowed> did not both author and commit:"
+  echo "pre-push: refusing to push commits that $allowed did not both author and commit:"
   printf '%s\n' "$bad"
-  echo "Re-author each, for the last commit: git -c user.name=hex -c user.email=$allowed commit --amend --no-edit --reset-author"
+  echo "Re-author each, for the last commit: git -c user.name=hex -c user.email=$address commit --amend --no-edit --reset-author"
 } >&2
 exit 1
