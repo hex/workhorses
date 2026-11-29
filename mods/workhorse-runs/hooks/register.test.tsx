@@ -75,6 +75,7 @@ function world(on: On) {
     toasts: [] as string[],
     status: undefined as string | undefined,
     whCalls: [] as string[][],
+    logs: [] as string[],
   }
   mock.env(on, { HOME })
   on('fs.exists', (_, e) => ({ value: e.path === LOG }))
@@ -111,6 +112,10 @@ function world(on: On) {
   })
   on('ui.toast', (_, e) => {
     state.toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.log', (_, e) => {
+    state.logs.push(e.text)
     return { value: undefined }
   })
   on('ui.status', (_, e) => {
@@ -157,6 +162,21 @@ test('a run seen going whose mirror.sh then dies gets one toast and leaves the b
   expect(state.toasts).toEqual(['wh gamma: sleep 300 (demo) stopped without reporting how it ended'])
   expect(await badgeNow($)).toBe(undefined)
   expect(await bandNow($)).toEqual([])
+})
+
+test('a line of the log cut short is left out, says so once, and the runs after it still show', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const state = world(on)
+  state.log = `${start('first', 4250, 990).slice(0, 30)}${start('joined', 4252, 990)}\n${start('live', 4251, 990)}\n`
+  state.live.add(4251)
+
+  await $.session.start({ cwd: '/repo/demo', surface: 'terminal', isInteractive: true })
+  expect(await badgeNow($)).toBe('wh ⇄ gamma')
+
+  state.log += `${synced('live', 995)}\n`
+  await clock.advance(5_000)
+  expect(await badgeNow($)).toBe('wh ⠋ gamma')
+  expect(state.logs.filter(line => line.includes('left out'))).toEqual([`workhorses: left out 1 line of ${LOG} that is not one whole JSON object`])
 })
 
 test("another folder's runs stay out of the badge and its BLOCKED end raises no toast", async ($, on) => {

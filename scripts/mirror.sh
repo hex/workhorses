@@ -89,6 +89,26 @@ blocked() {
 # every host, or list among the hosts given) and, when wh picked it, that host's probe answer then: its
 # 1-minute load, physical cores and runs going.
 run_log=$HOME/.local/state/workhorse/runs.jsonl
+# Prints the run log's lines, one JSON object a line, for every reader of the log. A line that is not one
+# whole JSON object (cut short when the machine stopped while wh wrote it, say) is left out, and stderr
+# says how many were.
+read_run_log() {
+  local lines skipped
+  [ -f "$run_log" ] || return 0
+  # Whole, the log reads in one pass; only a log that does not is read line by line.
+  if lines=$(jq -c . "$run_log" 2>/dev/null); then
+    [ -z "$lines" ] || printf '%s\n' "$lines"
+    return 0
+  fi
+  lines=$(jq -cR '[fromjson? | objects] | if length == 1 then .[0] else "unreadable" end' "$run_log")
+  skipped=$(grep -c '^"unreadable"$' <<<"$lines" || true)
+  case "$skipped" in
+    0) ;;
+    1) echo "wh: left out 1 line of $run_log that is not one whole JSON object" >&2 ;;
+    *) echo "wh: left out $skipped lines of $run_log that are not one whole JSON object" >&2 ;;
+  esac
+  grep -v '^"unreadable"$' <<<"$lines" || true
+}
 run_id="" run_ended=0 end_reason="" pick="" pick_load="" pick_cores="" pick_runs="" files_sent=0
 # What a signal or the way out acts on: the phase (prepare while the host takes the lock, copy while the
 # copy is made, then job; refused when another run's lock turned this run away, so it holds none), the
@@ -981,9 +1001,8 @@ stop_job() {
 # JSON object a run, its start line, oldest first.
 live_runs() {
   local starts pid
-  [ -f "$run_log" ] || return 0
-  starts=$(jq -c -s 'map(select(.event == "start" or .event == "end")) | group_by(.id)
-    | map(select(length == 1 and .[0].event == "start" and (.[0].pid | type) == "number") | .[0]) | sort_by(.at) | .[]' "$run_log")
+  starts=$(read_run_log | jq -c -s 'map(select(.event == "start" or .event == "end")) | group_by(.id)
+    | map(select(length == 1 and .[0].event == "start" and (.[0].pid | type) == "number") | .[0]) | sort_by(.at) | .[]')
   while IFS= read -r start; do
     [ -n "$start" ] || continue
     pid=$(jq -r .pid <<<"$start")
@@ -1118,7 +1137,7 @@ stop_run() {
   # While the copy is made, mirror.sh waits on rsync or ssh in the foreground, which holds its trap
   # back until they end, so every process under it gets SIGTERM too: the ssh of a command substitution
   # sits under a subshell. Once the job runs, its traps act at once.
-  if ! jq -e --arg id "$(jq -r .id <<<"$start")" 'select(.event == "synced" and .id == $id)' "$run_log" >/dev/null; then
+  if ! read_run_log 2>/dev/null | jq -e --arg id "$(jq -r .id <<<"$start")" 'select(.event == "synced" and .id == $id)' >/dev/null; then
     # shellcheck disable=SC2046 # one pid a word
     kill -s TERM $(descendants "$pid") 2>/dev/null || true
   fi
@@ -1130,7 +1149,7 @@ stop_run() {
   # The run's end line says whether its job stopped on the host: wh stop has no other word from the run.
   local host command end
   host=$(jq -r .host <<<"$start") command=$(jq -r .command <<<"$start")
-  end=$(jq -c --arg id "$(jq -r .id <<<"$start")" 'select(.event == "end" and .id == $id)' "$run_log" | tail -n 1)
+  end=$(read_run_log 2>/dev/null | jq -c --arg id "$(jq -r .id <<<"$start")" 'select(.event == "end" and .id == $id)' | tail -n 1)
   case "$(jq -r 'if .reason == null then "exit \(.exit)" else .reason end' <<<"$end")" in
     stopped) echo "wh stop: stopped run $pid on $host: $command" ;;
     "")
@@ -1166,12 +1185,11 @@ run_stats() {
       *) stats_usage ;;
     esac
   done
-  local entries=$run_log
-  if [ ! -f "$run_log" ]; then
-    [ "$json" = 1 ] || { echo "wh stats: no run log at $run_log"; return 0; }
-    entries=/dev/null
+  if [ ! -f "$run_log" ] && [ "$json" = 0 ]; then
+    echo "wh stats: no run log at $run_log"
+    return 0
   fi
-  report=$(jq -sc --argjson cutoff "$cutoff" --arg since "$since" '
+  report=$(read_run_log | jq -sc --argjson cutoff "$cutoff" --arg since "$since" '
     def rank($q): .[(($q * length) | ceil) - 1];
     def spread: if length == 0 then null else sort | {p50: rank(0.5), p90: rank(0.9)} end;
     [group_by(.id)[]
@@ -1198,7 +1216,7 @@ run_stats() {
        copies: ([$runs[].copy] | {patch: map(select(. == "patch")) | length, walk: map(select(. == "walk")) | length,
          first: map(select(. == "first")) | length}),
        picks: ([$runs[].pick] | {auto: map(select(. == "auto")) | length, list: map(select(. == "list")) | length,
-         named: map(select(. == "named")) | length})}' "$entries")
+         named: map(select(. == "named")) | length})}')
   if [ "$json" = 1 ]; then
     echo "$report"
     return 0

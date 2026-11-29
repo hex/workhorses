@@ -4,6 +4,15 @@ This file lists the notable changes to workhorses, called claude-workhorses befo
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 `YYYY.M.BUILD`, where `BUILD` resets each month.
 
+## Unreleased
+
+### Fixed
+- `wh stats`, `wh ps` and `wh stop` leave out a line of the run log that is not one whole JSON object, as
+  when the machine stopped while `wh` wrote it, and say how many lines they left out. Before, one such
+  line made `wh stats` fail with jq's parse error and `wh ps` say no runs were going.
+- The workhorse-runs mod leaves out such a line too, and says so once. Before, the line stopped the
+  badge and the band from following the log for the rest of the session.
+
 ## 2026.11.17
 
 ### Added

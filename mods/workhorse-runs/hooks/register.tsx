@@ -48,17 +48,30 @@ type Synced = { event: 'synced'; id: string; at: number }
 type End = { event: 'end'; id: string; at: number; exit: number; reason?: string }
 type Entry = Start | Synced | End
 
-export function parseEntries(text: string): Entry[] {
+// A line that is not one whole JSON object (cut short when the machine stopped while wh wrote it, say)
+// is left out and counted in unreadable, as wh's own readers of the log do.
+export function parseEntries(text: string): { entries: Entry[]; unreadable: number } {
   const entries: Entry[] = []
+  let unreadable = 0
   for (const line of text.split('\n')) {
     if (line.trim() === '') continue
-    const value = JSON.parse(line) as Entry
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(line)
+    } catch {
+      parsed = undefined
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      unreadable += 1
+      continue
+    }
+    const value = parsed as Entry
     if (value.event !== 'start' && value.event !== 'synced' && value.event !== 'end') {
       throw new Error(`workhorse run log: unknown event in line ${JSON.stringify(line)}`)
     }
     entries.push(value)
   }
-  return entries
+  return { entries, unreadable }
 }
 
 function bytes(text: string): number {
@@ -561,7 +574,11 @@ export const register: Register = on => {
         }
         // A line still being written has no newline yet; it is read on the next poll.
         const complete = text.slice(0, text.lastIndexOf('\n') + 1)
-        apply(parseEntries(complete), !isFirst)
+        const { entries, unreadable } = parseEntries(complete)
+        if (unreadable > 0) {
+          $.ui.log(`workhorses: left out ${unreadable === 1 ? '1 line' : `${unreadable} lines`} of ${path} that ${unreadable === 1 ? 'is' : 'are'} not one whole JSON object`)
+        }
+        apply(entries, !isFirst)
         from += bytes(complete)
       }
       offset = from
