@@ -11,9 +11,9 @@ This file lists the notable changes to workhorses, called claude-workhorses befo
   tag and reads both back, creates the GitHub release from a notes file, and refreshes the plugin in
   each agent installed on the machine. `RELEASING.md` lists the steps.
 - The band draws a bar per run after its host and time, all bars starting at one column. It fills toward
-  the run's typical time, the median of its last 10 passes (same command, host and folder, at least 2),
+  the run's typical time, the median of its last 10 passes (same command, host, folder and subfolder, at least 2),
   with the percent after it; a run with no typical time gets a block that walks across the bar.
-- The `/workhorses` pane has a Hide band / Show band switch, kept for every later session.
+- The `/workhorses` pane has a Hide band / Show band switch. Sessions started after keep it; one already open keeps its band until it restarts.
 - `.githooks/pre-push` refuses a push carrying a commit that `hex <hex@users.noreply.github.com>` did not
   both author and commit. `publish.sh` runs it before it pushes.
 

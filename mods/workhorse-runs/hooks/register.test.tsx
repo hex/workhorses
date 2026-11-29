@@ -119,9 +119,22 @@ function world(on: On, stored: Readonly<Record<string, unknown>> = {}) {
     status: undefined as string | undefined,
     whCalls: [] as string[][],
     logs: [] as string[],
+    stored: [] as [string, unknown][],
   }
   mock.env(on, { HOME })
-  mock.store(on, stored)
+  // The mod's store, kept across sessions; stored lists what the mod wrote, key and value, in order.
+  const store = new Map<string, unknown>(Object.entries(stored))
+  on('store.get', (_, e) => ({ value: store.get(e.key) }))
+  on('store.set', (_, e) => {
+    store.set(e.key, e.value)
+    state.stored.push([e.key, e.value])
+    return { value: undefined }
+  })
+  on('store.delete', (_, e) => {
+    store.delete(e.key)
+    return { value: undefined }
+  })
+  on('store.keys', () => ({ value: [...store.keys()] }))
   on('fs.exists', (_, e) => ({ value: e.path === LOG }))
   on('fs.stat', () => ({
     value: { kind: 'file' as const, size: new TextEncoder().encode(state.log).length, mtimeMs: 0, isLink: false },
@@ -542,6 +555,8 @@ test('a run whose command passed at least twice before on that host, from that f
 
   await $.session.start({ cwd: '/repo/demo', surface: 'terminal', isInteractive: true })
   await clock.advance(1_000)
+  // The tail starts on a whole line, so no line is left out.
+  expect(state.logs.filter(line => line.includes('left out'))).toEqual([])
   // 11 s of 110: one cell and one eighth of the twelve.
   expect(await bandNow($)).toEqual([`gamma 0:11 █▏${'░'.repeat(10)} 10% · demo · sleep 300`])
 
@@ -553,7 +568,7 @@ test('a run whose command passed at least twice before on that host, from that f
   await ui.unmount()
 })
 
-test("a pass on another host, of another command or from another folder, a failure, a stop or a BLOCKED end is not a run's typical time", async ($, on) => {
+test("a pass on another host, of another command, from another folder or subfolder, a failure, a stop or a BLOCKED end is not a run's typical time", async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
   const state = world(on)
   state.log =
@@ -568,6 +583,11 @@ test("a pass on another host, of another command or from another folder, a failu
       past('failed', 320, 10, 1),
       past('stopped', 340, 10, 143, 'stopped'),
       past('blocked', 360, 10, 3, 'no workhorse is free:'),
+      // The same command in another folder of the repository.
+      ...['sub1', 'sub2'].flatMap((id, n) => [
+        JSON.stringify({ event: 'start', id, at: 380 + n * 20, host: 'gamma', dir: '/repo/demo', sub: 'web', command: 'sleep 300', pid: 1 }),
+        end(id, 390 + n * 20, 0),
+      ]),
     ].join('\n') + '\n'
   state.log += `${start('now', 4281, 990)}\n${synced('now', 995)}\n`
   state.live.add(4281)
@@ -644,4 +664,26 @@ test('the pane hides the band and shows it again, and remembers the choice for e
   await pane.press({ key: 'band' })
   await pane.unmount()
   expect(await bandNow($)).toEqual([`gamma 0:11 ${walking(7)} · demo · sleep 300`])
+  expect(state.stored).toEqual([['band', 'hidden'], ['band', 'shown']])
+})
+
+test('a pass whose end line lies across the start of the 256 KB tail still counts', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const state = world(on)
+  const size = (text: string) => new TextEncoder().encode(text).length
+  const head = past('p1', 100, 100) + '\n' + start('p2', 1, 300) + '\n' + synced('p2', 301) + '\n'
+  const straddler = end('p2', 420, 0) + '\n'
+  const last = start('now', 4290, 990) + '\n' + synced('now', 995) + '\n'
+  let filler = ''
+  while (size(filler) + size(last) < 262144 - 200) filler += end('other', 500, 0) + '\n'
+  const want = 262144 - (size(straddler) - 20) - size(filler) - size(last)
+  filler += end('o'.repeat(want - size(end('', 500, 0) + '\n')), 500, 0) + '\n'
+  state.log = head + straddler + filler + last
+  // The tail's first byte is the 21st of p2's end line.
+  expect(size(state.log) - 262144).toBe(size(head) + 20)
+  state.live.add(4290)
+  await $.session.start({ cwd: '/repo/demo', surface: 'terminal', isInteractive: true })
+  await clock.advance(1_000)
+  expect(await bandNow($)).toEqual([`gamma 0:11 █▏${'░'.repeat(10)} 10% · demo · sleep 300`])
+  expect(state.logs.filter(line => line.includes('left out'))).toEqual([])
 })

@@ -57,7 +57,8 @@ const RULE = 'gray'
 
 // pid is the laptop pid of the mirror.sh run; log lines written before it was recorded lack it. session is
 // the Claude Code session that started the run, absent for a run started elsewhere or logged before it.
-type Start = { event: 'start'; id: string; at: number; host: string; dir: string; command: string; pid?: number; session?: string }
+// sub is the folder inside the repository the command ran in, empty for its top; absent on older lines.
+type Start = { event: 'start'; id: string; at: number; host: string; dir: string; sub?: string; command: string; pid?: number; session?: string }
 // The copy on the workhorse matches the laptop and the job is starting.
 type Synced = { event: 'synced'; id: string; at: number }
 // reason: the first line of a BLOCKED message (exit 3), stopped, or one of UNSETTLED_ENDS' keys; absent when
@@ -176,9 +177,10 @@ export function belongsTo(dir: string, sessionDir: string): boolean {
 // The times of the passes before, by run (runKey), oldest first.
 export type History = Map<string, number[]>
 
-// What makes two runs the same job: the folder, the host and the command, without its gtimeout guard.
-function runKey(start: Pick<Start, 'dir' | 'host' | 'command'>): string {
-  return JSON.stringify([start.dir, start.host, runCommand(start)])
+// What makes two runs the same job: the folder and the folder inside it, the host and the command, without
+// its gtimeout guard.
+function runKey(start: Pick<Start, 'dir' | 'sub' | 'host' | 'command'>): string {
+  return JSON.stringify([start.dir, start.sub ?? '', start.host, runCommand(start)])
 }
 
 // Adds each pass among entries to history: a run of this folder that exited 0 of its own accord, timed from
@@ -556,14 +558,22 @@ export const register: Register = on => {
               </Text>
               <Text color={RULE}>│</Text>
             </Box>
-            <Text weight="bold">{line.host.padEnd(hostWidth)}</Text>
-            <Text dimColor>{clock(line.elapsed).padStart(timeWidth)}</Text>
+            <Box flexShrink={0}>
+              <Text weight="bold">{line.host.padEnd(hostWidth)}</Text>
+            </Box>
+            <Box flexShrink={0}>
+              <Text dimColor>{clock(line.elapsed).padStart(timeWidth)}</Text>
+            </Box>
             <Box flexShrink={0} flexDirection="row">
               {drawn.before === '' ? null : <Text color={RULE}>{drawn.before}</Text>}
               <Text color={drawn.over ? 'warning' : BADGE_GREEN}>{drawn.fill}</Text>
               {drawn.after === '' ? null : <Text color={RULE}>{drawn.after}</Text>}
             </Box>
-            {figureWidth === 0 ? null : <Text dimColor>{figure(line).padStart(figureWidth)}</Text>}
+            {figureWidth === 0 ? null : (
+              <Box flexShrink={0}>
+                <Text dimColor>{figure(line).padStart(figureWidth)}</Text>
+              </Box>
+            )}
             <Box flexShrink={1}>
               <Text wrap="truncate-end">
                 <Text dimColor>{`· ${line.repo} · `}</Text>
@@ -675,12 +685,14 @@ export const register: Register = on => {
         history.clear()
         started.clear()
         from = 0
-        // Each read ends at its last whole line and the next starts after it; a read with no line end in it
-        // (one line longer than a read) is passed over, its rest read as a line that is not whole.
+        // Each read ends at its last whole line and the next starts after it. The last read ends inside the
+        // line the tail starts on, so the tail starts at that line. A full read with no line end in it (one
+        // line longer than a read) is passed over, its rest read as a line that is not whole.
         while (size - from > TAIL_BYTES) {
           const length = Math.min(READ_BYTES, size - TAIL_BYTES - from)
           const before = await $.fs.read(path, { offset: from, length })
           const whole = before.slice(0, before.lastIndexOf('\n') + 1)
+          if (whole === '' && length < READ_BYTES) break
           const older = parseEntries(whole)
           recordPasses(older.entries, started, history, sessionDir)
           unreadable += older.unreadable
