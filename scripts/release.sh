@@ -1,5 +1,5 @@
 #!/bin/bash
-# ABOUTME: Bumps the plugin version, commits, tags, and refreshes the plugin cache.
+# ABOUTME: Bumps the plugin version, commits and tags it here; scripts/publish.sh then pushes it and refreshes the installs.
 # ABOUTME: Reads current version from plugin.json and increments the patch number.
 
 set -euo pipefail
@@ -63,6 +63,5 @@ echo "Released v${NEW_VERSION}"
 echo "  - the Claude Code, Codex, GitHub Copilot CLI, Antigravity, Kimi Code and npm manifests updated"
 echo "  - Committed and tagged v${NEW_VERSION}"
 echo ""
-echo "Refreshing plugin cache..."
-claude plugin update workhorses@hex-plugins
-echo "Done. Plugin cache is now at v${NEW_VERSION}."
+echo "Nothing has left this machine. To push it, create the GitHub release and refresh each agent's install:"
+echo "  bash scripts/publish.sh v${NEW_VERSION} <release notes.md>"

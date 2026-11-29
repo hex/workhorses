@@ -1,0 +1,77 @@
+#!/bin/bash
+# ABOUTME: Publishes the release scripts/release.sh tagged: pushes main and the tag, creates the GitHub release, refreshes each agent's install.
+# ABOUTME: Usage: scripts/publish.sh <tag> [<notes.md>]; with no notes file it prints the command that creates the GitHub release.
+set -euo pipefail
+
+repo=hex/workhorses
+usage() { echo "usage: scripts/publish.sh <tag, such as v2026.11.18> [<release notes, a Markdown file>]" >&2; exit 2; }
+die() { echo "publish.sh: $*" >&2; exit 1; }
+[ $# -ge 1 ] && [ $# -le 2 ] && [[ $1 =~ ^v[0-9]{4}\.[0-9]{1,2}\.[0-9]+$ ]] || usage
+tag=$1 notes=${2:-}
+[ -z "$notes" ] || [ -f "$notes" ] || die "no notes file at $notes"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+[ "$(git branch --show-current)" = main ] || die "publish from main; this checkout is on $(git branch --show-current)"
+git rev-parse -q --verify "refs/tags/$tag" >/dev/null || die "no tag $tag; scripts/release.sh makes it"
+[ "$(git rev-parse "$tag^{commit}")" = "$(git rev-parse HEAD)" ] || die "$tag is not main's last commit"
+git fetch -q origin main
+
+# The pre-push hook refuses commits that hex did not both author and commit. core.hooksPath may not
+# point at it in this clone, so it runs here too, before anything leaves this machine.
+zero=0000000000000000000000000000000000000000
+printf 'refs/heads/main %s refs/heads/main %s\nrefs/tags/%s %s refs/tags/%s %s\n' \
+  "$(git rev-parse main)" "$(git rev-parse origin/main)" "$tag" "$(git rev-parse "$tag")" "$tag" "$zero" |
+  .githooks/pre-push origin "$(git remote get-url origin)"
+
+git push origin main "$tag"
+# A push that timed out may still have landed, and one that said it landed is read back either way.
+remote=$(git ls-remote origin refs/heads/main "refs/tags/$tag")
+[ "$(awk '$2 == "refs/heads/main" { print $1 }' <<<"$remote")" = "$(git rev-parse main)" ] ||
+  die "origin's main is not this main after the push: $remote"
+[ "$(awk -v ref="refs/tags/$tag" '$2 == ref { print $1 }' <<<"$remote")" = "$(git rev-parse "$tag")" ] ||
+  die "origin's $tag is not this $tag after the push: $remote"
+echo "Pushed main and $tag to origin; ls-remote reads both back."
+
+release_command=(gh release create "$tag" -R "$repo" --verify-tag --title "$tag" --notes-file "${notes:-<notes.md>}" --latest)
+if [ -z "$notes" ]; then
+  echo "No notes file given, so there is no GitHub release yet. Write the notes, then run:"
+  echo "  ${release_command[*]}"
+elif gh release view "$tag" -R "$repo" >/dev/null 2>&1; then
+  echo "The GitHub release $tag already exists; it is left as it is."
+else
+  "${release_command[@]}"
+  gh api "repos/$repo/releases/tags/$tag" | jq -j .body | cmp -s "$notes" - ||
+    die "the GitHub release $tag holds other text than $notes"
+  echo "Created the GitHub release $tag; its text reads back the same as $notes."
+fi
+
+# Each agent installs the plugin its own way, and none refreshes itself, so every one installed here is
+# refreshed now that origin has the release. One that fails does not stop the rest.
+failed=()
+refresh() {
+  local agent=$1 cli=$2
+  shift 2
+  if ! command -v "$cli" >/dev/null; then
+    echo "== $agent: $cli is not installed here; skipped"
+    return 0
+  fi
+  echo "== $agent"
+  "$@" || failed+=("$agent")
+}
+claude_code() { claude plugin marketplace update hex-plugins && claude plugin update workhorses@hex-plugins; }
+codex_cli() { codex plugin marketplace upgrade && codex plugin add workhorses@hex-plugins; }
+pi_cli() { pi update git:github.com/hex/workhorses; }
+# The first update after a release says the plugin is not configured; the second updates it.
+opencode_cli() { opencode plugin update github:hex/workhorses || true; opencode plugin update github:hex/workhorses; }
+# Antigravity installs from this checkout, which is now at the release.
+antigravity() { agy plugin uninstall workhorses && agy plugin install "$PWD"; }
+# npx's -y does not answer the plugins CLI's own question; --yes does.
+copilot_cli() { npx -y plugins add hex/workhorses --target github-copilot --yes; }
+refresh "Claude Code" claude claude_code
+refresh Codex codex codex_cli
+refresh pi pi pi_cli
+refresh OpenCode opencode opencode_cli
+refresh Antigravity agy antigravity
+refresh "GitHub Copilot CLI" copilot copilot_cli
+[ ${#failed[@]} = 0 ] || die "the release is out, but refreshing these installs failed: ${failed[*]}"
+echo "Published $tag."
