@@ -7,6 +7,9 @@ This file lists the notable changes to workhorses, called claude-workhorses befo
 ## Unreleased
 
 ### Fixed
+- When the config folder or the hosts file is a link to a path that does not exist, as after someone
+  renamed the session folder it points into, `wh` and the session-start policy name the link and
+  where it points. Before, they said there was no hosts file.
 - `wh stats`, `wh ps` and `wh stop` leave out a line of the run log that is not one whole JSON object, as
   when the machine stopped while `wh` wrote it, and say how many lines they left out. Before, one such
   line made `wh stats` fail with jq's parse error and `wh ps` say no runs were going.

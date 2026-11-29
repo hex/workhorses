@@ -128,6 +128,16 @@ expect_load "a value on an option that takes none is refused" \
 rm -f "$config/hosts"
 expect_load "a missing hosts file names the path to create" \
 "workhorses: no hosts file at $config/hosts; the README's First run section shows one"
+ln -s "$config/renamed/hosts" "$config/hosts"
+expect_load "a hosts file that is a link to nothing names where the link points" \
+"workhorses: $config/hosts is a link to $config/renamed/hosts, which does not exist; point it at the hosts file"
+rm "$config/hosts"
+(
+  WORKHORSES_CONFIG_DIR=$config/link
+  ln -s "$config/renamed" "$WORKHORSES_CONFIG_DIR"
+  expect_load "a config folder that is a link to nothing, as after its folder was renamed, names where the link points" \
+  "workhorses: $config/link is a link to $config/renamed, which does not exist; point it at the folder that holds the hosts file"
+)
 printf '%s\n' "gamma g x86_64 6 16" >"$config/hosts"
 
 # Asks sudo_password for host gamma and compares stdout+stderr and the exit code.

@@ -125,6 +125,13 @@ out=$("$BASH" "$root/scripts/policy.sh")
   fail "a missing hosts file: got '$out'"
 echo "ok   with no hosts file, one line says so"
 
+ln -s "$config/renamed" "$config/link"
+out=$(WORKHORSES_CONFIG_DIR=$config/link "$BASH" "$root/scripts/policy.sh")
+[ "$out" = "workhorses: the hosts file is not usable, so wh cannot run: workhorses: $config/link is a link to $config/renamed, which does not exist; point it at the folder that holds the hosts file" ] ||
+  fail "a config folder that is a link to nothing: got '$out'"
+rm "$config/link"
+echo "ok   with a config folder that is a link to nothing, one line names where it points"
+
 printf '%s\n' "gamma g x86_64 6 16 dock dock" >"$config/hosts"
 out=$("$BASH" "$root/scripts/policy.sh")
 [ "$out" = "workhorses: the hosts file is not usable, so wh cannot run: workhorses: $config/hosts line 1: option \"dock\" for gamma is given twice" ] ||

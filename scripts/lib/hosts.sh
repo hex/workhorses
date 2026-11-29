@@ -51,6 +51,21 @@ valid_host_name() { [[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]]; }
 # An alias from ~/.ssh/config or user@host. A leading dash would make ssh read it as an option.
 valid_ssh_target() { [[ $1 =~ ^[A-Za-z0-9_][A-Za-z0-9._@-]*$ ]]; }
 
+# When the config folder or the hosts file is a link that points nowhere (its folder renamed, say), prints
+# which one and where it points, and succeeds; else fails and prints nothing.
+hosts_file_dangling_link() {
+  local dir file
+  dir=$(workhorses_config_dir)
+  file=$dir/hosts
+  if [ -L "$dir" ] && [ ! -e "$dir" ]; then
+    echo "workhorses: $dir is a link to $(readlink "$dir"), which does not exist; point it at the folder that holds the hosts file"
+  elif [ -L "$file" ] && [ ! -e "$file" ]; then
+    echo "workhorses: $file is a link to $(readlink "$file"), which does not exist; point it at the hosts file"
+  else
+    return 1
+  fi
+}
+
 # Reads the hosts file into one array per column, in file order: host_names, host_ssh, host_arch,
 # host_cores, host_ram (GB) and host_options (the line's options, space-separated, in its order). It
 # also empties host_os, each host's OS (macos or linux), which the hosts file does not record:
@@ -65,7 +80,7 @@ load_hosts() {
   # shellcheck disable=SC2034 # host_os is read by tools.sh and filled by its callers
   host_lines=() host_os=()
   if [ ! -f "$file" ]; then
-    echo "workhorses: no hosts file at $file; the README's First run section shows one" >&2
+    hosts_file_dangling_link >&2 || echo "workhorses: no hosts file at $file; the README's First run section shows one" >&2
     return 1
   fi
   while IFS= read -r line || [ -n "$line" ]; do

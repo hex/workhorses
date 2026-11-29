@@ -196,7 +196,7 @@ section() {
 render_policy() {
   local hosts_file
   hosts_file="$(workhorses_config_dir)/hosts"
-  if [ ! -f "$hosts_file" ]; then
+  if [ ! -f "$hosts_file" ] && ! hosts_file_dangling_link >/dev/null; then
     echo "workhorses: no workhorses are configured (no hosts file at $hosts_file), so wh cannot run; the plugin's README shows how to add one." | section
     return 0
   fi
