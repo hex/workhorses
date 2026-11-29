@@ -203,7 +203,7 @@ echo "ok   wh stop ends the job and its children on the host, frees the lock and
 gitroot=${TMPDIR:-/tmp}/wh-check-git
 rm -rf "$gitroot"
 mkdir -p "$gitroot"
-trap 'rm -rf "$probe" "$gitroot"' EXIT
+trap 'rm -rf "$probe" "$gitroot" "$check_lock"' EXIT
 commit() { git -c user.name=wh-check -c user.email=wh-check@example.com commit -q "$@"; }
 git -C "$gitroot" init -q -b main repo
 (cd "$gitroot/repo" && echo one >f && git add f && commit -m one)
@@ -245,7 +245,7 @@ guard_cleanup() {
   rm -rf "$guard"
   ssh -o BatchMode=yes -o ConnectTimeout=10 "$configured" "rm -rf ~/work/$copies-*" || true
 }
-trap 'rm -rf "$probe" "$gitroot"; guard_cleanup' EXIT
+trap 'rm -rf "$probe" "$gitroot" "$check_lock"; guard_cleanup' EXIT
 
 # Use the guard's route lookup to decide which paths can be exercised from this Mac.
 eval "$(sed -n '/^in_tailscale_range() {$/,/^}$/p; /^tailscale_route() {$/,/^}$/p' "$here/../scripts/mirror.sh")"
