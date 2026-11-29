@@ -16,6 +16,8 @@ This file lists the notable changes to workhorses, called claude-workhorses befo
 ### Changed
 - `scripts/release.sh` no longer refreshes the Claude Code install. It ran before the push, so the
   refresh always found the old version. `publish.sh` refreshes every install after the push.
+- `tests/run.sh` and `tests/wh-check.sh` stop at once when another run of the same script is going on
+  the machine. Two at once share `TMPDIR`, the run log and Watchman, and fail each other.
 
 ### Fixed
 - When the config folder or the hosts file is a link to a path that does not exist, as after someone

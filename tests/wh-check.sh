@@ -7,9 +7,12 @@ host=${1:?usage: tests/wh-check.sh <host>}
 here=$(cd "$(dirname "$0")" && pwd -P)
 wh=$here/../bin/wh
 cd "$here/.."
+# shellcheck source=one-at-a-time.sh
+. "$here/one-at-a-time.sh"
+take_check_lock wh-check
 probe=wh-check-$$
+trap 'rm -rf "$probe" "$check_lock"' EXIT
 mkdir "$probe"
-trap 'rm -rf "$probe"' EXIT
 
 # Prints every entry under the current folder with its type and, for a file, its mode and checksum;
 # node_modules is left out, as wh leaves it to each side. The same text on both sides means the copy matches.
