@@ -16,6 +16,14 @@ const SPINNING_MARK = /(?<=^wh )[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] /
 const SPINNING = /^wh [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] gamma$/
 const FOOTER = { plugin: 'workhorses', surface: 'terminal', component: 'SessionMode', props: { modes: ['focus'] } } as const
 
+const PANE = {
+  plugin: 'workhorses',
+  surface: 'terminal',
+  component: 'Pane',
+  requestId: 'workhorses',
+  props: { title: 'workhorses', isFocused: false, bodyColumns: 76, placement: 'inline', scroll: { offset: 0, bodyRows: 20 }, view: {} },
+} as const
+
 const BAND_PROPS = {
   hasSurvey: false,
   isCollapsed: false,
@@ -36,13 +44,38 @@ async function bandNow($: Parameters<TestBody>[0], props: Partial<typeof BAND_PR
     component: 'AbovePrompt',
     props: { ...BAND_PROPS, ...props },
   })
-  const rows = (await ui.findAll({ type: 'Text' })).filter(text => text.props.wrap === 'truncate-end').map(text => text.text)
+  // A row's parts after its label and rule, without its Stop button, as the one-column gap sets them apart.
+  const rows = rowsOf(await ui.drawn()).map(row => row.slice(1).filter(part => !holdsButton(part)).map(part => shown(part)).join(' '))
   const label = await ui.find({ type: 'Text', text: '↗ workhorses' })
   const stops = await ui.findAll({ type: 'Button' })
   await ui.unmount()
   if (rows.length > 0) expect(label?.props).toMatchObject({ color: BADGE_GREEN, weight: 'bold' })
   expect(stops.map(stop => [stop.props.label, stop.props.hotkey])).toEqual(rows.map(() => ['Stop', undefined]))
   return rows
+}
+
+type Drawn = { type: string; key?: string; props?: Record<string, unknown>; children?: unknown[] }
+
+// What an element of a drawn tree shows: its strings, its children's, in order.
+function shown(node: unknown): string {
+  if (typeof node === 'string') return node
+  const element = node as Drawn
+  return (element.children ?? []).map(shown).join('')
+}
+
+function holdsButton(node: unknown): boolean {
+  if (typeof node !== 'object' || node === null) return false
+  const element = node as Drawn
+  return element.type === 'Button' || (element.children ?? []).some(holdsButton)
+}
+
+// The parts of each band row (a Box keyed row:<id>), in order.
+function rowsOf(node: unknown): Drawn[][] {
+  if (typeof node !== 'object' || node === null) return []
+  const element = node as Drawn
+  const key = element.key ?? (element.props?.key as string | undefined)
+  if (element.type === 'Box' && key?.startsWith('row:')) return [(element.children ?? []) as Drawn[]]
+  return (element.children ?? []).flatMap(rowsOf)
 }
 
 // The badge's text as the footer draws it now, or undefined when it shows none.
@@ -53,9 +86,19 @@ async function badgeNow($: Parameters<TestBody>[0]): Promise<string | undefined>
   return text
 }
 
-function start(id: string, pid: number, at: number, dir = '/repo/demo', host = 'gamma'): string {
-  return JSON.stringify({ event: 'start', id, at, host, dir, sub: '', command: 'sleep 300', pid })
+function start(id: string, pid: number, at: number, dir = '/repo/demo', host = 'gamma', command = 'sleep 300'): string {
+  return JSON.stringify({ event: 'start', id, at, host, dir, sub: '', command, pid })
 }
+
+// A finished run: its start, its copy and its end, seconds after it started.
+function past(id: string, at: number, seconds: number, exit = 0, reason?: string, dir = '/repo/demo', host = 'gamma', command = 'sleep 300'): string {
+  return [start(id, 1, at, dir, host, command), synced(id, at + 1), end(id, at + seconds, exit, reason)].join('\n')
+}
+
+// The band's 12-cell bar: a run with no typical time yet shows a 3-cell block that walks across the track and
+// back, one cell a second, standing at cell `at`; a run with one shows how much of it has gone, in eighths of a cell.
+const walking = (at: number) => `${'░'.repeat(at)}███${'░'.repeat(9 - at)}`
+const FULL = '█'.repeat(12)
 
 function synced(id: string, at: number): string {
   return JSON.stringify({ event: 'synced', id, at })
@@ -66,7 +109,7 @@ function end(id: string, at: number, exit: number, reason?: string): string {
 }
 
 // The log and the live pids are this world's whole state; the test changes them between polls.
-function world(on: On) {
+function world(on: On, stored: Readonly<Record<string, unknown>> = {}) {
   const state = {
     log: '',
     live: new Set<number>(),
@@ -78,11 +121,14 @@ function world(on: On) {
     logs: [] as string[],
   }
   mock.env(on, { HOME })
+  mock.store(on, stored)
   on('fs.exists', (_, e) => ({ value: e.path === LOG }))
   on('fs.stat', () => ({
     value: { kind: 'file' as const, size: new TextEncoder().encode(state.log).length, mtimeMs: 0, isLink: false },
   }))
   on('fs.read', (_, e) => {
+    // The engine reads at most 4 MiB a call.
+    if ((e.length ?? 0) > 4194304) throw new Error(`fs.read: takes length, a whole number of bytes from 0 to 4194304 (got ${e.length})`)
     const bytes = new TextEncoder().encode(state.log)
     const from = e.offset ?? 0
     return { value: new TextDecoder().decode(bytes.slice(from, from + (e.length ?? bytes.length))) }
@@ -151,7 +197,7 @@ test('a run seen going whose mirror.sh then dies gets one toast and leaves the b
 
   await $.session.start({ cwd: '/repo/demo', surface: 'terminal', isInteractive: true })
   expect(await badgeNow($)).toBe('wh ⇄ gamma')
-  expect(await bandNow($)).toEqual(['gamma · copying 0:10 · demo · sleep 300'])
+  expect(await bandNow($)).toEqual([`gamma 0:10 ${walking(8)} copying · demo · sleep 300`])
   // The engine draws every mod's status line as a warning, so a run never pins one.
   expect(state.status).toBe(undefined)
 
@@ -389,7 +435,8 @@ test('the band above the prompt names each run of this folder on its own line, a
   for (const pid of [4261, 4262]) state.live.add(pid)
   await clock.advance(1_000)
 
-  expect(await bandNow($)).toEqual(['gamma · 0:11 · demo · sleep 300', 'alpha · copying 0:02 · demo · sleep 300'])
+  // Host and time are columns as wide as their widest, so every bar starts at one column.
+  expect(await bandNow($)).toEqual([`gamma 0:11 ${walking(7)}         · demo · sleep 300`, `alpha 0:02 ${walking(2)} copying · demo · sleep 300`])
   expect(await bandNow($, { hasSurvey: true })).toEqual([])
 })
 
@@ -403,7 +450,7 @@ test("a band row's time rounds to the nearest second", async ($, on) => {
   await clock.advance(1_000)
 
   // 11.5 s reads 0:12.
-  expect(await bandNow($)).toEqual(['gamma · 0:12 · demo · sleep 300'])
+  expect(await bandNow($)).toEqual([`gamma 0:12 ${walking(6)} · demo · sleep 300`])
 })
 
 test('the band row stays three runs tall, so the rows of other mods keep their room', async ($, on) => {
@@ -416,9 +463,9 @@ test('the band row stays three runs tall, so the rows of other mods keep their r
   await clock.advance(1_000)
 
   expect(await bandNow($)).toEqual([
-    'gamma · copying 0:10 · demo · sleep 300',
-    'gamma · copying 0:09 · demo · sleep 300',
-    'gamma · copying 0:08 · demo · sleep 300',
+    `gamma 0:10 ${walking(8)} copying · demo · sleep 300`,
+    `gamma 0:09 ${walking(9)} copying · demo · sleep 300`,
+    `gamma 0:08 ${walking(8)} copying · demo · sleep 300`,
   ])
   const ui = await $.ui.mount({ plugin: 'workhorses', surface: 'terminal', component: 'AbovePrompt', props: BAND_PROPS })
   expect((await ui.find({ type: 'Text', text: /more/ }))?.text).toBe('and 2 more runs; wh ps lists them')
@@ -480,4 +527,121 @@ test('a quick run whose stop the host did not confirm, or whose connection dropp
     'wh gamma: sleep 300 (demo) ended after 5s, connection lost, and the job may still be running on the host',
     'wh gamma: sleep 300 (demo) ended after 5s, connection lost, so wh stopped the job on the host',
   ])
+})
+
+test('a run whose command passed at least twice before on that host, from that folder, shows how far along its typical time it is', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const state = world(on)
+  // Two passes of 100 s and 120 s, a typical time of 110 s, then over 4.5 MB of other lines, so the
+  // history lies before the part of the log the first read takes for the runs going, further back than
+  // one 4 MiB read reaches.
+  state.log = [past('p1', 100, 100), past('p2', 300, 120), ...Array.from({ length: 100_000 }, (_, n) => end(`other${n}`, 500, 0))].join('\n') + '\n'
+  expect(new TextEncoder().encode(state.log).length).toBeGreaterThan(4_500_000)
+  state.log += `${start('now', 4280, 990)}\n${synced('now', 995)}\n`
+  state.live.add(4280)
+
+  await $.session.start({ cwd: '/repo/demo', surface: 'terminal', isInteractive: true })
+  await clock.advance(1_000)
+  // 11 s of 110: one cell and one eighth of the twelve.
+  expect(await bandNow($)).toEqual([`gamma 0:11 █▏${'░'.repeat(10)} 10% · demo · sleep 300`])
+
+  // Past its typical time the bar stays full, in the warning colour, and the figure goes on counting.
+  await clock.advance(132_000)
+  expect(await bandNow($)).toEqual([`gamma 2:23 ${FULL} 130% · demo · sleep 300`])
+  const ui = await $.ui.mount({ plugin: 'workhorses', surface: 'terminal', component: 'AbovePrompt', props: BAND_PROPS })
+  expect((await ui.find({ type: 'Text', text: FULL }))?.props.color).toBe('warning')
+  await ui.unmount()
+})
+
+test("a pass on another host, of another command or from another folder, a failure, a stop or a BLOCKED end is not a run's typical time", async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const state = world(on)
+  state.log =
+    [
+      past('once', 100, 50),
+      past('beta1', 200, 10, 0, undefined, '/repo/demo', 'beta'),
+      past('beta2', 220, 10, 0, undefined, '/repo/demo', 'beta'),
+      past('make1', 240, 10, 0, undefined, '/repo/demo', 'gamma', 'make'),
+      past('make2', 260, 10, 0, undefined, '/repo/demo', 'gamma', 'make'),
+      past('other1', 280, 10, 0, undefined, '/repo/other'),
+      past('other2', 300, 10, 0, undefined, '/repo/other'),
+      past('failed', 320, 10, 1),
+      past('stopped', 340, 10, 143, 'stopped'),
+      past('blocked', 360, 10, 3, 'no workhorse is free:'),
+    ].join('\n') + '\n'
+  state.log += `${start('now', 4281, 990)}\n${synced('now', 995)}\n`
+  state.live.add(4281)
+
+  await $.session.start({ cwd: '/repo/demo', surface: 'terminal', isInteractive: true })
+  await clock.advance(1_000)
+
+  expect(await bandNow($)).toEqual([`gamma 0:11 ${walking(7)} · demo · sleep 300`])
+})
+
+test('a run that passes while the session is open counts toward the next run of its command', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const state = world(on)
+  await $.session.start({ cwd: '/repo/demo', surface: 'terminal', isInteractive: true })
+
+  state.log = `${past('a', 900, 20)}\n${past('b', 950, 40)}\n${start('c', 4282, 986)}\n${synced('c', 990)}\n`
+  state.live.add(4282)
+  await clock.advance(1_000)
+
+  // 15 s of a typical 30 s: six cells of the twelve.
+  expect(await bandNow($)).toEqual([`gamma 0:15 ${'█'.repeat(6)}${'░'.repeat(6)} 50% · demo · sleep 300`])
+})
+
+test('host and time are padded to their widest, so the bars of runs on hosts with names of any length line up', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const state = world(on)
+  state.log = [
+    past('p1', 100, 100),
+    past('p2', 300, 120),
+    start('a', 4283, 990),
+    synced('a', 995),
+    start('b', 4284, 276, '/repo/demo', 'comfy-serbia'),
+    synced('b', 280),
+  ].join('\n') + '\n'
+  for (const pid of [4283, 4284]) state.live.add(pid)
+
+  await $.session.start({ cwd: '/repo/demo', surface: 'terminal', isInteractive: true })
+  await clock.advance(1_000)
+
+  expect(await bandNow($)).toEqual([
+    `gamma${' '.repeat(9)}0:11 █▏${'░'.repeat(10)} 10% · demo · sleep 300`,
+    `comfy-serbia 12:05 ${walking(5)}     · demo · sleep 300`,
+  ])
+})
+
+test('the band can be hidden and shown again, and stays as it was left in every later session; the badge stays', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const state = world(on, { band: 'hidden' })
+  state.log = `${start('a', 4285, 990)}\n${synced('a', 995)}\n`
+  state.live.add(4285)
+
+  await $.session.start({ cwd: '/repo/demo', surface: 'terminal', isInteractive: true })
+  await clock.advance(1_000)
+  expect(await bandNow($)).toEqual([])
+  expect(await badgeNow($)).toMatch(SPINNING)
+})
+
+test('the pane hides the band and shows it again, and remembers the choice for every later session', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const state = world(on)
+  state.log = `${start('a', 4286, 990)}\n${synced('a', 995)}\n`
+  state.live.add(4286)
+  await $.session.start({ cwd: '/repo/demo', surface: 'terminal', isInteractive: true })
+  await clock.advance(1_000)
+  expect(await bandNow($)).toEqual([`gamma 0:11 ${walking(7)} · demo · sleep 300`])
+
+  const pane = await $.ui.mount(PANE)
+  expect((await pane.find({ key: 'band' }))?.props.label).toBe('Hide band')
+  await pane.press({ key: 'band' })
+  expect((await pane.find({ key: 'band' }))?.props.label).toBe('Show band')
+  expect(await bandNow($)).toEqual([])
+  expect(await badgeNow($)).toMatch(SPINNING)
+
+  await pane.press({ key: 'band' })
+  await pane.unmount()
+  expect(await bandNow($)).toEqual([`gamma 0:11 ${walking(7)} · demo · sleep 300`])
 })

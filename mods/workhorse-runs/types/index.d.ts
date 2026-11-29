@@ -1,16 +1,20 @@
 // ABOUTME: The workhorse-runs mod's session state: the wh badge's text and the band's run lines while runs from this session's folder go,
-// ABOUTME: and the /workhorses pane's report of each workhorse; the footer badge, the band and the pane read it.
+// ABOUTME: whether the band shows, and the /workhorses pane's report of each workhorse; the footer badge, the band and the pane read it.
 // "wh ⇄ gamma" while the repository is still copying to the workhorse (⇄ and ⇆ in turn), a spinner
 // frame in the arrows' place once the job runs; null with no run.
 export type Badge = string | null
 // One line per run, oldest first: its log id, the laptop pid wh stop takes (null for a run logged
-// without one), the host "gamma", the time "0:42" or "copying 0:03", the repository "demo" and the
-// command "pnpm test"; empty with no run.
+// without one), the host "gamma", the whole seconds since it started, whether it still copies the
+// repository, how far along its typical time it is (0.5 halfway, past 1 once it overran; null when
+// fewer than two earlier passes give it one), the repository "demo" and the command "pnpm test";
+// empty with no run.
 export type RunLines = readonly {
   id: string
   pid: number | null
   host: string
-  time: string
+  elapsed: number
+  copying: boolean
+  progress: number | null
   repo: string
   command: string
 }[]
@@ -44,6 +48,6 @@ export type HostsView = { checkedAt: number | null; hosts: readonly HostView[]; 
 
 declare module 'claude-code' {
   interface PluginState {
-    'workhorses': { badge: Badge; runLines: Shaped<RunLines>; hostsView: Shaped<HostsView> }
+    'workhorses': { badge: Badge; runLines: Shaped<RunLines>; hostsView: Shaped<HostsView>; bandShown: boolean }
   }
 }

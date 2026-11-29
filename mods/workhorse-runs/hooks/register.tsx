@@ -1,7 +1,8 @@
 // ABOUTME: Watches the workhorse run log that mirror.sh writes and shows the wh runs started from this session's folder.
 // ABOUTME: While one runs, a green wh badge sits in the prompt footer, its arrows swapping while the copy syncs, then a spinner while the job runs;
-// ABOUTME: the band above the prompt names each run with a Stop button, and a toast marks a long or BLOCKED end;
-// ABOUTME: /workhorses opens a pane of each workhorse's load and the runs going on it, from wh hosts --json.
+// ABOUTME: the band above the prompt names each run with a bar of how far along its typical time it is and a Stop button,
+// ABOUTME: and a toast marks a long or BLOCKED end; /workhorses opens a pane of each workhorse's load and the runs going on it,
+// ABOUTME: from wh hosts --json, with a switch that hides or shows the band in every session.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
@@ -10,8 +11,10 @@ import type { Badge, HostRun, HostView, HostsView, RunLines } from '../types'
 const LOG = '.local/state/workhorse/runs.jsonl'
 // Each second, so the badge's count of the copy ticks by one.
 const POLL_MS = 1000
-// The first read takes only the log's tail: enough to find the runs still going.
+// The first read looks for the runs still going only in the log's tail; the lines before it give only the
+// runs' typical times, read READ_BYTES at most at a time, the engine's limit for one read.
 const TAIL_BYTES = 262144
+const READ_BYTES = 4194304
 // Quick runs show only in the band and the badge; a run this long gets a toast when it ends.
 const LONG_RUN_SECONDS = 120
 // How often runs still going are checked for a mirror.sh that died before writing its end line.
@@ -27,12 +30,26 @@ const SPIN_MS = 100
 // The band above the prompt is shared with other mods' rows: this mod's row names at most this many
 // runs, then counts the rest on one more line.
 const BAND_MAX_RUNS = 3
+// A run's typical time is the median of its last HISTORY_RUNS passes, given at least MIN_PASSES of them: a pass
+// of the same command on the same host from the same folder.
+const HISTORY_RUNS = 10
+const MIN_PASSES = 2
+// The band's bar: BAR_CELLS wide, filled in eighths of a cell; a run with no typical time shows a WALK_CELLS
+// block that walks across it and back, one cell a second.
+const BAR_CELLS = 12
+const WALK_CELLS = 3
+const EIGHTHS = ['', '▏', '▎', '▍', '▌', '▋', '▊', '▉']
+const FILL = '█'
+const TRACK = '░'
+// The store's key for whether the band shows: 'hidden' or 'shown', the same in every session.
+const BAND_KEY = 'band'
 // Powerline half circles (Nerd Fonts) drawn in the green give the badge rounded ends.
 const ROUND_LEFT = '\ue0b6'
 const ROUND_RIGHT = '\ue0b4'
 
 const badge = atom({ plugin: 'workhorses', key: 'badge' } as const, null as Badge)
-const runLines = atom({ plugin: 'workhorses', key: 'runLines' } as const, [] as RunLines, { shape: 'run-lines-2' })
+const runLines = atom({ plugin: 'workhorses', key: 'runLines' } as const, [] as RunLines, { shape: 'run-lines-3' })
+const bandShown = atom({ plugin: 'workhorses', key: 'bandShown' } as const, true)
 // The band's label, as the claude-bloodhounds band opens its row; later rows keep its width blank.
 const BAND_LABEL = '↗ workhorses'
 // The grey of the rule between the label and the runs.
@@ -156,6 +173,60 @@ export function belongsTo(dir: string, sessionDir: string): boolean {
   return inside(dir, sessionDir) || inside(sessionDir, dir)
 }
 
+// The times of the passes before, by run (runKey), oldest first.
+export type History = Map<string, number[]>
+
+// What makes two runs the same job: the folder, the host and the command, without its gtimeout guard.
+function runKey(start: Pick<Start, 'dir' | 'host' | 'command'>): string {
+  return JSON.stringify([start.dir, start.host, runCommand(start)])
+}
+
+// Adds each pass among entries to history: a run of this folder that exited 0 of its own accord, timed from
+// its start line, which may have come in an earlier call. started holds the starts still waiting for an end.
+export function recordPasses(entries: Entry[], started: Map<string, Start>, history: History, sessionDir: string): void {
+  for (const entry of entries) {
+    if (entry.event === 'start') {
+      if (belongsTo(entry.dir, sessionDir)) started.set(entry.id, entry)
+    } else if (entry.event === 'end') {
+      const start = started.get(entry.id)
+      started.delete(entry.id)
+      if (start === undefined || entry.exit !== 0 || entry.reason !== undefined) continue
+      const key = runKey(start)
+      history.set(key, [...(history.get(key) ?? []), entry.at - start.at].slice(-HISTORY_RUNS))
+    }
+  }
+}
+
+// The run's typical time in seconds, the median of its passes before, or undefined with fewer than MIN_PASSES.
+function typicalSeconds(history: History, start: Start): number | undefined {
+  const times = [...(history.get(runKey(start)) ?? [])].sort((a, b) => a - b)
+  if (times.length < MIN_PASSES) return undefined
+  const middle = Math.floor(times.length / 2)
+  const upper = times[middle] as number
+  return times.length % 2 === 1 ? upper : ((times[middle - 1] as number) + upper) / 2
+}
+
+// The bar as its parts, left to right: with a typical time, the filled cells and the track left; without
+// one, the track, the walking block and the track after it. over: the run has passed its typical time.
+export function bar(progress: number | null, elapsed: number): { before: string; fill: string; after: string; over: boolean } {
+  if (progress === null) {
+    const span = BAR_CELLS - WALK_CELLS
+    const step = elapsed % (2 * span)
+    const at = step <= span ? step : 2 * span - step
+    return { before: TRACK.repeat(at), fill: FILL.repeat(WALK_CELLS), after: TRACK.repeat(span - at), over: false }
+  }
+  const eighths = Math.floor(Math.min(1, Math.max(0, progress)) * BAR_CELLS * 8)
+  const cells = Math.floor(eighths / 8)
+  const fill = FILL.repeat(cells) + EIGHTHS[eighths % 8]
+  return { before: '', fill, after: TRACK.repeat(BAR_CELLS - cells - (eighths % 8 === 0 ? 0 : 1)), over: progress > 1 }
+}
+
+// The figure after the bar: copying while the copy runs, else the percent of the typical time, else nothing.
+function figure(line: RunLines[number]): string {
+  if (line.copying) return 'copying'
+  return line.progress === null ? '' : `${Math.round(line.progress * 100)}%`
+}
+
 // m:ss, the minutes running past 59.
 function clock(seconds: number): string {
   const total = Math.max(0, Math.round(seconds))
@@ -175,18 +246,24 @@ export function badgeText(active: Iterable<Start>, copying: ReadonlySet<string>,
   return `wh ${SPINNER[Math.floor(nowMs / SPIN_MS) % SPINNER.length]} ${hosts}`
 }
 
-// The band's lines: each run on its own, in the order the runs started, its time counting the copy
-// while the copy runs. The band, not the engine's status line, because the engine draws every mod's
-// status line as a warning. pid is what wh stop takes; a run logged without one has no Stop button.
-export function bandLines(active: Iterable<Start>, copying: ReadonlySet<string>, nowSeconds: number): RunLines {
-  return [...active].map(start => ({
-    id: start.id,
-    pid: start.pid ?? null,
-    host: start.host,
-    time: `${copying.has(start.id) ? 'copying ' : ''}${clock(nowSeconds - start.at)}`,
-    repo: repoName(start.dir),
-    command: runCommand(start),
-  }))
+// The band's lines: each run on its own, in the order the runs started, its time counting the copy, and
+// how far along its typical time it is. The band, not the engine's status line, because the engine draws
+// every mod's status line as a warning. pid is what wh stop takes; a run logged without one has no Stop button.
+export function bandLines(active: Iterable<Start>, copying: ReadonlySet<string>, nowSeconds: number, history: History): RunLines {
+  return [...active].map(start => {
+    const elapsed = Math.max(0, Math.round(nowSeconds - start.at))
+    const typical = typicalSeconds(history, start)
+    return {
+      id: start.id,
+      pid: start.pid ?? null,
+      host: start.host,
+      elapsed,
+      copying: copying.has(start.id),
+      progress: typical === undefined || typical <= 0 ? null : elapsed / typical,
+      repo: repoName(start.dir),
+      command: runCommand(start),
+    }
+  })
 }
 
 // The /workhorses pane's id. The hooks spell the command out: claude plugin validate counts a command.run hook as
@@ -376,6 +453,12 @@ export const register: Register = on => {
       if (said.exitCode !== 0) $.ui.toast(said.stderr.trim() || `wh stop ${pid} failed with exit ${said.exitCode}`, { timeoutMs: 8000 })
       await refreshHosts($, refresh)
     }
+    const band = await read($, bandShown)
+    // Kept in the store, so every later session starts with the band as it was left.
+    const toggleBand = async () => {
+      await $.store.set(BAND_KEY, band ? 'hidden' : 'shown')
+      await update($, bandShown, () => !band)
+    }
     // Busy hosts first, then the rest in the hosts file's order: an inline pane is only so tall.
     const hosts = [...view.hosts].sort((a, b) => Number(a.state !== 'ok' || a.runs.length === 0) - Number(b.state !== 'ok' || b.runs.length === 0))
     // Each row is one Text cut at its end: Texts side by side would wrap into narrow columns. A run's Stop
@@ -388,7 +471,8 @@ export const register: Register = on => {
               {reportAge(view, nowMs)}
             </Text>
           </Box>
-          <Box flexShrink={0}>
+          <Box flexShrink={0} flexDirection="row" gap={1}>
+            <Button key="band" label={band ? 'Hide band' : 'Show band'} onPress={toggleBand} />
             <Button key="refresh" label="Refresh" onPress={() => refreshHosts($, refresh)} />
           </Box>
         </Box>
@@ -440,33 +524,49 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    if (e.props.hasSurvey) return next(e)
+    if (e.props.hasSurvey || !(await read($, bandShown))) return next(e)
     const lines = await read($, runLines)
     if (lines.length === 0) return next(e)
     const hidden = lines.length - BAND_MAX_RUNS
+    // Host, time and figure are columns as wide as the widest among the rows shown, so every bar starts
+    // at one column; a figure column no row fills takes no room.
+    const shown = lines.slice(0, BAND_MAX_RUNS)
+    const widest = (texts: string[]) => Math.max(...texts.map(text => text.length))
+    const hostWidth = widest(shown.map(line => line.host))
+    const timeWidth = widest(shown.map(line => clock(line.elapsed)))
+    const figureWidth = widest(shown.map(figure))
     const { Box, Button, Text } = $.ui.resolve(e)
     const stop = async (pid: number) => {
       const said = await $.process.run([`${$.plugin.root}/bin/wh`, 'stop', String(pid)])
       if (said.exitCode !== 0) $.ui.toast(said.stderr.trim() || `wh stop ${pid} failed with exit ${said.exitCode}`, { timeoutMs: 8000 })
     }
-    // One row a run: the label and its rule, then the run, cut at its end on a narrow band so the
-    // command gives way first, then the run's Stop button, pressed by a click or by ctrl+x tab and
-    // enter. No digit hotkey: a bare digit typed into an empty composer presses a band button, so
-    // a prompt that starts "1." would stop a run.
+    // One row a run: the label and its rule, the host, its time, the bar and its figure, then the rest of
+    // the run, cut at its end on a narrow band so the command gives way first, then the run's Stop button,
+    // pressed by a click or by ctrl+x tab and enter. No digit hotkey: a bare digit typed into an empty
+    // composer presses a band button, so a prompt that starts "1." would stop a run.
     return (
       <Box flexDirection="column" paddingTop={1}>
-        {lines.slice(0, BAND_MAX_RUNS).map((line, at) => (
-          <Box flexDirection="row" gap={1}>
+        {shown.map((line, at) => {
+          const drawn = bar(line.progress, line.elapsed)
+          return (
+          <Box key={`row:${line.id}`} flexDirection="row" gap={1}>
             <Box flexShrink={0} flexDirection="row" gap={1}>
               <Text color={BADGE_GREEN} weight="bold">
                 {at === 0 ? BAND_LABEL : ' '.repeat(BAND_LABEL.length)}
               </Text>
               <Text color={RULE}>│</Text>
             </Box>
+            <Text weight="bold">{line.host.padEnd(hostWidth)}</Text>
+            <Text dimColor>{clock(line.elapsed).padStart(timeWidth)}</Text>
+            <Box flexShrink={0} flexDirection="row">
+              {drawn.before === '' ? null : <Text color={RULE}>{drawn.before}</Text>}
+              <Text color={drawn.over ? 'warning' : BADGE_GREEN}>{drawn.fill}</Text>
+              {drawn.after === '' ? null : <Text color={RULE}>{drawn.after}</Text>}
+            </Box>
+            {figureWidth === 0 ? null : <Text dimColor>{figure(line).padStart(figureWidth)}</Text>}
             <Box flexShrink={1}>
               <Text wrap="truncate-end">
-                <Text weight="bold">{line.host}</Text>
-                <Text dimColor>{` · ${line.time} · ${line.repo} · `}</Text>
+                <Text dimColor>{`· ${line.repo} · `}</Text>
                 <Text italic>{line.command}</Text>
               </Text>
             </Box>
@@ -476,7 +576,8 @@ export const register: Register = on => {
               </Box>
             )}
           </Box>
-        ))}
+          )
+        })}
         {hidden > 0 ? (
           <Text dimColor italic>
             {`and ${hidden} more ${hidden === 1 ? 'run' : 'runs'}; wh ps lists them`}
@@ -490,9 +591,13 @@ export const register: Register = on => {
     const path = `${await $.env.get('HOME')}/${LOG}`
     const sessionDir = e.cwd
     paneHome = (await $.env.get('HOME')) ?? ''
+    if ((await $.store.get(BAND_KEY)) === 'hidden') await update($, bandShown, () => false)
     const active = new Map<string, Start>()
     // Runs still copying the repository to the workhorse: no synced line yet.
     const copying = new Set<string>()
+    // The passes of this folder's runs, for their typical times, and the starts still waiting for an end.
+    const history: History = new Map()
+    const started = new Map<string, Start>()
     let offset: number | undefined
     let checkedAt = 0
     // Redraws the badge's arrows or spinner between polls, while any run goes; a redraw that changes
@@ -541,8 +646,8 @@ export const register: Register = on => {
     }
 
     const show = async (nowMs: number) => {
-      const lines = bandLines(active.values(), copying, nowMs / 1000)
-      const flat = (rows: RunLines) => rows.map(row => `${row.id} ${row.time}`).join('\n')
+      const lines = bandLines(active.values(), copying, nowMs / 1000, history)
+      const flat = (rows: RunLines) => JSON.stringify(rows)
       if (flat(await read($, runLines)) !== flat(lines)) await update($, runLines, () => lines)
       await drawBadge(nowMs)
       const spinning = active.size > 0
@@ -562,24 +667,39 @@ export const register: Register = on => {
       }
       const { size } = await $.fs.stat(path)
       const isFirst = offset === undefined
-      // A log shorter than what was read was replaced: read it again from the start.
-      let from = offset === undefined || size < offset ? Math.max(0, size - TAIL_BYTES) : offset
-      if (size > from) {
-        let text = await $.fs.read(path, { offset: from, length: size - from })
-        // A tail read can start mid-line; that partial first line is not an entry.
-        if (isFirst && from > 0) {
-          const partial = text.slice(0, text.indexOf('\n') + 1)
-          from += bytes(partial)
-          text = text.slice(partial.length)
+      let from = offset ?? 0
+      let unreadable = 0
+      // A log shorter than what was read was replaced: read it again from the start. The lines before its
+      // tail, up to the last whole one, give only typical times; the tail starts on the line after them.
+      if (offset === undefined || size < offset) {
+        history.clear()
+        started.clear()
+        from = 0
+        // Each read ends at its last whole line and the next starts after it; a read with no line end in it
+        // (one line longer than a read) is passed over, its rest read as a line that is not whole.
+        while (size - from > TAIL_BYTES) {
+          const length = Math.min(READ_BYTES, size - TAIL_BYTES - from)
+          const before = await $.fs.read(path, { offset: from, length })
+          const whole = before.slice(0, before.lastIndexOf('\n') + 1)
+          const older = parseEntries(whole)
+          recordPasses(older.entries, started, history, sessionDir)
+          unreadable += older.unreadable
+          from += whole === '' ? length : bytes(whole)
         }
+      }
+      if (size > from) {
+        const text = await $.fs.read(path, { offset: from, length: size - from })
         // A line still being written has no newline yet; it is read on the next poll.
         const complete = text.slice(0, text.lastIndexOf('\n') + 1)
-        const { entries, unreadable } = parseEntries(complete)
-        if (unreadable > 0) {
-          $.ui.log(`workhorses: left out ${unreadable === 1 ? '1 line' : `${unreadable} lines`} of ${path} that ${unreadable === 1 ? 'is' : 'are'} not one whole JSON object`)
-        }
+        const tail = parseEntries(complete)
+        const entries = tail.entries
+        unreadable += tail.unreadable
+        recordPasses(entries, started, history, sessionDir)
         apply(entries, !isFirst)
         from += bytes(complete)
+      }
+      if (unreadable > 0) {
+        $.ui.log(`workhorses: left out ${unreadable === 1 ? '1 line' : `${unreadable} lines`} of ${path} that ${unreadable === 1 ? 'is' : 'are'} not one whole JSON object`)
       }
       offset = from
       const nowMs = await $.clock.now()

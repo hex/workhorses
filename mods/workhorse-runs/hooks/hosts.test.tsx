@@ -71,6 +71,7 @@ function world(on: On) {
     logs: [] as string[],
   }
   mock.env(on, { HOME })
+  mock.store(on)
   on('fs.exists', () => ({ value: false }))
   on('process.run', (_, e) => {
     const answer = (said: { stdout: string; stderr: string; exitCode: number }) => ({
@@ -147,7 +148,7 @@ test('/workhorses opens the pane and draws each host with its runs, busy hosts a
       'cayde · load 0.10 of 6 · idle',
       'eris · unreachable',
     ],
-    buttons: ['Refresh refresh', 'Stop stop:3875', 'Stop stop:3800'],
+    buttons: ['Hide band band', 'Refresh refresh', 'Stop stop:3875', 'Stop stop:3800'],
   })
 })
 

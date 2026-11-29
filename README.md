@@ -267,8 +267,13 @@ on them ([Run metrics](#run-metrics)). The mod reads that log and shows the runs
 
 - The green footer badge names the host, its arrows swapping while the copy syncs (`wh ⇄ alpha`),
   then a spinner takes their place while the job runs (`wh ⠋ alpha`).
-- The band above the prompt has a row per run (`↗ workhorses │ alpha · 0:43 · demo · pnpm test [ Stop ]`),
-  at most three, then a count of the rest. The time reads `copying 0:02` while the copy runs. Stop
+- The band above the prompt has a row per run (`↗ workhorses │ alpha 0:43 ███████▍░░░░ 62% · demo · pnpm test [ Stop ]`),
+  at most three, then a count of the rest. The host and time columns are as wide as the widest row
+  shows, so every bar starts at the same column. The bar fills toward the run's typical time: the
+  median of the last 10 runs of the same command on the same host from the same folder that exited 0.
+  It needs 2 such runs, read from the whole run log. Past its typical time the bar stays full in the
+  warning color and the percent goes on counting. A run with no typical time gets a block that walks
+  across the bar instead. The figure after the bar reads `copying` while the copy runs. Stop
   runs `wh stop` for that run; click it, or press ctrl+x tab to reach it and enter to press it. A
   stop that fails says why in a toast.
 - A run that took over 2 minutes, ended `BLOCKED` (no workhorse free included), or ended with its job
@@ -280,6 +285,8 @@ on them ([Run metrics](#run-metrics)). The mod reads that log and shows the runs
   `wh stop`. A run this Claude Code session started comes first, marked `this session`; the mark
   goes by session id, so another session's run from the same folder never gets it. The pane asks again when it opens, when you press Refresh, and about once a minute while
   the pane is on screen, not a tab behind another pane. Nothing opens it unasked.
+  Hide band and Show band switch the band off and on; every session, open or later, keeps it as you
+  left it. The badge stays either way.
 
 The mod makes no network calls of its own and writes no files. Only its Stop buttons and the
 `/workhorses` pane run `wh`, which reaches the hosts over ssh; with the pane closed or behind another
