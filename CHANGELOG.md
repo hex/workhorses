@@ -6,6 +6,17 @@ This file lists the notable changes to workhorses, called claude-workhorses befo
 
 ## Unreleased
 
+### Added
+- `scripts/publish.sh` publishes a release that `scripts/release.sh` tagged. It pushes `main` and the
+  tag and reads both back, creates the GitHub release from a notes file, and refreshes the plugin in
+  each agent installed on the machine. `RELEASING.md` lists the steps.
+- `.githooks/pre-push` refuses a push carrying a commit that `hex <hex@users.noreply.github.com>` did not
+  both author and commit. `publish.sh` runs it before it pushes.
+
+### Changed
+- `scripts/release.sh` no longer refreshes the Claude Code install. It ran before the push, so the
+  refresh always found the old version. `publish.sh` refreshes every install after the push.
+
 ### Fixed
 - When the config folder or the hosts file is a link to a path that does not exist, as after someone
   renamed the session folder it points into, `wh` and the session-start policy name the link and
