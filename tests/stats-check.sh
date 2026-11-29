@@ -130,14 +130,16 @@ got
 $out"
 echo "ok   wh stats --json gives the same numbers as one JSON object, null where a host has no times"
 
-# A line cut short, as when the machine stopped while wh wrote it, and the next line written after it.
+# A line cut short, as when the machine stopped while wh wrote it, and the next line written after it;
+# a line that is JSON but no object; a blank line, which is no line of the log at all.
 printf '{"event":"start","id":"t1","at":%s' "$t" >>"$log"
 line --argjson at $((t + 1)) '{event: "end", id: "t1", at: $at, exit: 0}'
+printf '5\n\n' >>"$log"
 stats --since 7d --json
-[ "$code" = 0 ] && [ "$out" = "wh: left out 1 line of $log that is not one whole JSON object
+[ "$code" = 0 ] && [ "$out" = "wh: left out 2 lines of $log that are not one whole JSON object
 $want" ] || fail "wh stats with a line cut short: exit $code, wanted the report of before and the line left out, got
 $out"
-echo "ok   wh stats leaves out a line of the run log cut short, and says so"
+echo "ok   wh stats leaves out a line of the run log cut short or holding no JSON object, and says how many"
 
 for bad in "--since" "--since 7" "--since 0d" "--since 3w" "--json --json" "extra"; do
   # shellcheck disable=SC2086 # each case is its words

@@ -56,6 +56,7 @@ valid_ssh_target() { [[ $1 =~ ^[A-Za-z0-9_][A-Za-z0-9._@-]*$ ]]; }
 hosts_file_dangling_link() {
   local dir file
   dir=$(workhorses_config_dir)
+  dir=${dir%/}
   file=$dir/hosts
   if [ -L "$dir" ] && [ ! -e "$dir" ]; then
     echo "workhorses: $dir is a link to $(readlink "$dir"), which does not exist; point it at the folder that holds the hosts file"

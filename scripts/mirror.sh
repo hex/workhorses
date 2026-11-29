@@ -96,11 +96,11 @@ read_run_log() {
   local lines skipped
   [ -f "$run_log" ] || return 0
   # Whole, the log reads in one pass; only a log that does not is read line by line.
-  if lines=$(jq -c . "$run_log" 2>/dev/null); then
+  if lines=$(jq -c 'if type == "object" then . else error("not an object") end' "$run_log" 2>/dev/null); then
     [ -z "$lines" ] || printf '%s\n' "$lines"
     return 0
   fi
-  lines=$(jq -cR '[fromjson? | objects] | if length == 1 then .[0] else "unreadable" end' "$run_log")
+  lines=$(jq -cR 'select(test("\\S")) | [fromjson? | objects] | if length == 1 then .[0] else "unreadable" end' "$run_log")
   skipped=$(grep -c '^"unreadable"$' <<<"$lines" || true)
   case "$skipped" in
     0) ;;
