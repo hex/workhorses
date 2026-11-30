@@ -1,6 +1,6 @@
 # The workhorses tools file: copy it to ~/.config/workhorses/tools and keep the lines
 # you want. Each line is a recipe, its arguments, then any filters; lines run in this order, so a
-# line goes after the one it needs. The README's Provisioning section lists the built-in recipes.
+# line goes after the one it needs. docs/provisioning.md lists the built-in recipes.
 #   @arch=x86_64 or @arch=arm64   only hosts of that architecture
 #   @os=macos or @os=linux        only hosts that run that system (sync.sh asks each host)
 #   @hosts=alpha,beta             only these hosts

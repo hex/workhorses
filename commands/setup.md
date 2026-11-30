@@ -45,7 +45,7 @@ This installs nothing on the hosts. With no arguments, ask the user for the ssh 
    The first run copies the repository. A commit line back means the host works. A host without the
    Command Line Tools fails here, because macOS's `git` stays a stub until someone installs them.
    Then propose the tools line `command-line-tools @hosts=<name>` through the workhorse skill's
-   missing-tool steps; it needs the sudo-password helper the README describes. A Linux host without
+   missing-tool steps; it needs the sudo-password helper docs/provisioning.md describes. A Linux host without
    `git` fails the same way; propose `apt git @hosts=<name>` there, which also needs sudo on the host.
 
 5. Report each host's line, the `wh` result, and anything left to do.

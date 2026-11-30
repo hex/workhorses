@@ -132,7 +132,7 @@ Every recipe but `apt` runs on a Mac, and every one not marked macOS only runs o
 prefer `apt` for a tool Ubuntu ships in a current version, and `mise` for one it ships old, under
 another command name or not at all. The other recipes need packages before them there:
 `build-essential` for Rust and gems, `unzip` for `bun`, a `java` for `bundletool`, and Chrome's
-libraries for `chrome-for-testing`; the README's Linux section lists them.
+libraries for `chrome-for-testing`; docs/linux-hosts.md lists them.
 
 ## Git in the copy
 

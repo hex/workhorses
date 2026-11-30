@@ -4,6 +4,13 @@ This file lists the notable changes to workhorses, called claude-workhorses befo
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 `YYYY.M.BUILD`, where `BUILD` resets each month.
 
+## Unreleased
+
+### Changed
+- The README keeps only what workhorses is for, how to install it and the first run. The rest of it
+  moved, unchanged, into `docs/`: `usage.md`, `provisioning.md`, `linux-hosts.md`, `agents.md`,
+  `configuration.md` and `troubleshooting.md`.
+
 ## 2026.11.18
 
 ### Added

@@ -90,7 +90,7 @@ transcript in a folder under `~/.claude/projects/` named after the demo folder.
 set -o pipefail
 xmllint --noout assets/*.svg &&
   for f in assets/capture/*.sh; do bash -n "$f"; done &&
-  python3 assets/capture/check-links.py README.md assets/capture/README.md &&
+  python3 assets/capture/check-links.py README.md docs/*.md assets/capture/README.md &&
   python3 assets/capture/check-privacy.py
 ```
 
