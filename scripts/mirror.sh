@@ -357,7 +357,8 @@ check_named_load() {
   [ "$status" = 0 ] || return 0
   read -r load cores _ <<<"$(load_answer "$answer")"
   [[ $load =~ ^[0-9]+([.][0-9]+)?$ && $cores =~ ^[1-9][0-9]*$ ]] || return 0
-  awk -v load="$load" -v cores="$cores" 'BEGIN { exit !(load >= 2 * cores) }' || return 0
+  # gawk refuses load as a variable name: it is one of its builtins.
+  awk -v l="$load" -v c="$cores" 'BEGIN { exit !(l >= 2 * c) }' || return 0
   echo "$host: load $load of $cores cores, twice its cores or more; wait for it, name another host, or leave the host out so wh picks one"
   return 1
 }
