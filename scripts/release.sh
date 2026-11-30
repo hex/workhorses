@@ -48,13 +48,15 @@ fi
 echo "New version: $NEW_VERSION"
 
 # Update the Claude Code, Codex, GitHub Copilot CLI, Antigravity, Kimi Code and npm manifests
-for manifest in "$PLUGIN_JSON" .codex-plugin/plugin.json .antigravity-plugin/plugin.json .kimi-plugin/plugin.json .plugin/plugin.json package.json; do
+# shellcheck source=lib/release-files.sh
+. scripts/lib/release-files.sh
+for manifest in "${release_manifests[@]}"; do
     jq --arg v "$NEW_VERSION" '.version = $v' "$manifest" > "${manifest}.tmp"
     mv "${manifest}.tmp" "$manifest"
 done
 
 # Commit and tag
-git add .claude-plugin/plugin.json .codex-plugin/plugin.json .antigravity-plugin/plugin.json .kimi-plugin/plugin.json .plugin/plugin.json package.json
+git add "${release_manifests[@]}"
 git commit -m "Bump version to ${NEW_VERSION}"
 git tag "v${NEW_VERSION}"
 

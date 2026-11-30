@@ -4,6 +4,14 @@ This file lists the notable changes to workhorses, called claude-workhorses befo
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 `YYYY.M.BUILD`, where `BUILD` resets each month.
 
+## Unreleased
+
+### Changed
+- `scripts/publish.sh` publishes only what CI's tests passed on `origin`'s `main`. It refuses a tag that
+  changes anything but `CHANGELOG.md` and the six manifests' versions since that commit, and it waits for that
+  commit's `tests` run and stops unless the run passed. Release 2026.11.19 went out with a bug only
+  CI's Ubuntu job could find, and CI found it after the release.
+
 ## 2026.11.20
 
 ### Fixed

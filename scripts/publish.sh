@@ -1,5 +1,5 @@
 #!/bin/bash
-# ABOUTME: Publishes the release scripts/release.sh tagged: pushes main and the tag, creates the GitHub release, refreshes each agent's install.
+# ABOUTME: Publishes the release scripts/release.sh tagged once CI's tests passed on what it adds to: pushes main and the tag, creates the GitHub release, refreshes each agent's install.
 # ABOUTME: Usage: scripts/publish.sh <tag> [<notes.md>]; with no notes file it prints the command that creates the GitHub release.
 set -euo pipefail
 
@@ -26,6 +26,41 @@ git rev-parse -q --verify "refs/tags/$tag" >/dev/null || die "no tag $tag; scrip
 git fetch -q origin main
 git merge-base --is-ancestor origin/main main ||
   die "origin's main has commits this main lacks; bring them in and tag again before publishing"
+
+# CI tests what reaches origin's main, so the release may add to it only its CHANGELOG entry and its
+# version bump: everything else must have passed CI there first (RELEASING.md, step 1). A manifest also
+# holds hook commands and entry points, so only a change to its version passes.
+# shellcheck source=lib/release-files.sh
+. scripts/lib/release-files.sh
+untested_pathspec=(.)
+for file in CHANGELOG.md "${release_manifests[@]}"; do untested_pathspec+=(":(exclude,literal)$file"); done
+untested=$(git diff --name-only --no-renames origin/main "$tag" -- "${untested_pathspec[@]}")
+# True when manifest $1 is a plain file at origin's main and at the tag, and the same JSON there but for its version.
+version_only() {
+  [ "$(git ls-tree origin/main -- "$1" | cut -c1-6)" = 100644 ] && [ "$(git ls-tree "$tag" -- "$1" | cut -c1-6)" = 100644 ] &&
+    [ "$(git show "origin/main:$1" | jq -S 'del(.version)')" = "$(git show "$tag:$1" | jq -S 'del(.version)')" ]
+}
+while IFS= read -r manifest; do
+  version_only "$manifest" || untested+=${untested:+$'\n'}$manifest
+done < <(git diff --name-only --no-renames origin/main "$tag" -- "${release_manifests[@]/#/:(literal)}")
+[ -z "$untested" ] || die "CI has not tested these changes, which origin's main lacks:
+  ${untested//$'\n'/$'\n'  }
+Push them to main and let CI's tests pass before releasing them (RELEASING.md, step 1)."
+tested=$(git rev-parse origin/main)
+# The newest run of the tests workflow that a push of that commit to main started, as id|status|conclusion|url.
+run=$(gh run list -R "$repo" --workflow tests.yml --event push --commit "$tested" --limit 1 \
+  --json databaseId,status,conclusion,url --jq '.[] | "\(.databaseId)|\(.status)|\(.conclusion)|\(.url)"')
+[ -n "$run" ] || die "CI has no tests run for origin's main ($tested); a push's run can take a minute to appear"
+IFS='|' read -r run_id run_status run_conclusion run_url <<<"$run"
+if [ "$run_status" != completed ]; then
+  echo "Waiting for CI's tests on origin's main: $run_url"
+  # Its exit code only repeats the conclusion, which is read next.
+  gh run watch "$run_id" -R "$repo" --exit-status >/dev/null 2>&1 || true
+  run_conclusion=$(gh run view "$run_id" -R "$repo" --json conclusion --jq .conclusion)
+fi
+[ "$run_conclusion" = success ] || die "CI's tests on origin's main ended ${run_conclusion:-unfinished}: $run_url
+Fix main, or rerun a job that failed by chance: gh run rerun $run_id -R $repo --failed"
+echo "CI's tests passed on origin's main: $run_url"
 
 # The pre-push hook refuses commits that hex did not both author and commit. core.hooksPath may not
 # point at it in this clone, so it runs here too, before anything leaves this machine.
