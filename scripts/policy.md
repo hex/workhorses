@@ -19,8 +19,9 @@ the exact tools line or full recipe before syncing. Recommend adding it, syncing
 target hosts, checking sync.sh diff and offloading. Run locally only if declined; say so.
 
 Outside git, use a suitable host with load below its core count that answers
-`ssh -o BatchMode=yes -o ConnectTimeout=5 <ssh> uptime`. If none qualifies, run locally
-and say so. Lock ~/work/<repo>-<first 8 hex digits of SHA1 of the local absolute path>.lock
+`ssh -o BatchMode=yes -o ForwardAgent=no -o ConnectTimeout=5 <ssh> uptime`. If none qualifies, run
+locally and say so. Give every ssh and rsync -e ssh there -o ForwardAgent=no.
+Lock ~/work/<repo>-<first 8 hex digits of SHA-1 of the local absolute path>.lock
 with mkdir before rsync -az --delete to the corresponding work directory. Record this
 machine, time and job in the lock's owner file, and the detached job's pid on the host in its pid
 file. An existing lock belongs to another run. Remove it with rm -r, and say so, only when its

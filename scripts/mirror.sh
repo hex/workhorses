@@ -209,21 +209,29 @@ stale_why='(the host has restarted since the lock was taken|its process [0-9]+ i
 # a first copy of a large repository can take over an hour. Every message that names it says so.
 no_pid_why='it holds no pid and is over an hour old'
 
+# Prints the 1-minute load, the physical core count and the rest of answer $1, joined by spaces, whose
+# start is $load_and_cores's output. A Mac's load line is vm.loadavg's "{ 1.39 1.37 1.32 }"; a Linux
+# host's is /proc/loadavg's "0.52 0.40 0.30 1/215 1245". Either way the first number is the 1-minute load.
+load_answer() {
+  local load cores rest
+  case "$1" in
+    "{ "*) read -r _ load _ _ _ cores rest <<<"$1" ;;
+    *) read -r load _ _ _ _ cores rest <<<"$1" ;;
+  esac
+  echo "$load $cores $rest"
+}
+
 # Turns host $1's answer to pick_host's probe, from an ssh that exited $2, into one probe line for
 # choose_host. The answer's lines come joined by spaces: the load line, the physical core count, the
 # number of runs going there (locks in ~/work), and whether it holds the copy: copy, busy when another
-# run holds the copy's lock, "stale <why>" when its lock is stale, or none. A Mac's load line is vm.loadavg's "{ 1.39 1.37 1.32 }"; a Linux host's is /proc/loadavg's
-# "0.52 0.40 0.30 1/215 1245". Either way the first number is the 1-minute load.
+# run holds the copy's lock, "stale <why>" when its lock is stale, or none, after load_answer's fields.
 probe_answer() {
   local host=$1 status=$2 answer=$3 load cores runs copy
   if [ "$status" != 0 ]; then
     echo "$host unreachable"
     return 0
   fi
-  case "$answer" in
-    "{ "*) read -r _ load _ _ _ cores runs copy <<<"$answer" ;;
-    *) read -r load _ _ _ _ cores runs copy <<<"$answer" ;;
-  esac
+  read -r load cores runs copy <<<"$(load_answer "$answer")"
   if [[ $load =~ ^[0-9]+([.][0-9]+)?$ && $cores =~ ^[1-9][0-9]*$ && $runs =~ ^[0-9]+$ && $copy =~ ^(copy|busy|none|stale\ $stale_why)$ ]]; then
     echo "$host ok $load $cores $runs $copy"
   else
@@ -316,13 +324,14 @@ copy_probe() {
 # hyperthreads.
 load_and_cores='if [ "$(uname -s)" = Darwin ]; then /usr/sbin/sysctl -n vm.loadavg hw.physicalcpu; else cat /proc/loadavg; lscpu -p=core,socket | grep -v "^#" | sort -u | wc -l; fi'
 
-# Runs shell text $2 on every workhorse at once, each ssh stopped after $1 seconds, and leaves each
-# host's answer in folder $3: its output in <host> and the ssh's exit code in <host>.status. A host
+# Runs shell text $2 on each host named after $3 at once, each ssh stopped after $1 seconds, and leaves
+# each host's answer in folder $3: its output in <host> and the ssh's exit code in <host>.status. A host
 # that has not answered by then counts as unreachable: ssh's ConnectTimeout does not cover the name
 # lookup, and a .local name that nobody answers takes 5 seconds to fail.
 probe_hosts() {
   local seconds=$1 script=$2 answers=$3 host
-  for host in "${all_hosts[@]}"; do
+  shift 3
+  for host in "$@"; do
     {
       # set -e would end this subshell on a failed probe before it wrote the status.
       local status=0
@@ -339,17 +348,14 @@ probe_hosts() {
 # that does not answer within 2 seconds, or answers something else, passes: the run's own connection
 # then says what is wrong with it.
 check_named_load() {
-  local host=$1 all_hosts=("$1") answers answer status load cores
+  local host=$1 answers answer status load cores
   answers=$(mktemp -d "${TMPDIR:-/tmp}/wh-load.XXXX")
-  probe_hosts 2 "$load_and_cores" "$answers"
+  probe_hosts 2 "$load_and_cores" "$answers" "$host"
   answer=$(tr '\n' ' ' <"$answers/$host")
   status=$(cat "$answers/$host.status")
   rm -rf "$answers"
   [ "$status" = 0 ] || return 0
-  case "$answer" in
-    "{ "*) read -r _ load _ _ _ cores _ <<<"$answer" ;;
-    *) read -r load _ _ _ _ cores _ <<<"$answer" ;;
-  esac
+  read -r load cores _ <<<"$(load_answer "$answer")"
   [[ $load =~ ^[0-9]+([.][0-9]+)?$ && $cores =~ ^[1-9][0-9]*$ ]] || return 0
   awk -v load="$load" -v cores="$cores" 'BEGIN { exit !(load >= 2 * cores) }' || return 0
   echo "$host: load $load of $cores cores, twice its cores or more; wait for it, name another host, or leave the host out so wh picks one"
@@ -363,7 +369,7 @@ check_named_load() {
 pick_host() {
   local work=$1 answers host answer load cores runs copy probes="" chosen state why target
   answers=$(mktemp -d "${TMPDIR:-/tmp}/wh-pick.XXXX")
-  probe_hosts 2 "$load_and_cores; $count_runs; $(copy_probe "$work")" "$answers"
+  probe_hosts 2 "$load_and_cores; $count_runs; $(copy_probe "$work")" "$answers" "${all_hosts[@]}"
   for host in "${all_hosts[@]}"; do
     answer=$(tr '\n' ' ' <"$answers/$host")
     probes+="$(probe_answer "$host" "$(cat "$answers/$host.status")" "$answer")"$'\n'
@@ -1138,7 +1144,7 @@ list_hosts() {
   trap '[ -z "$hosts_answers" ] || rm -rf "$hosts_answers"' EXIT
   trap 'exit 143' TERM
   hosts_answers=$(mktemp -d "${TMPDIR:-/tmp}/wh-hosts.XXXX")
-  probe_hosts 5 "$load_and_cores; wh_list=1; $count_runs" "$hosts_answers"
+  probe_hosts 5 "$load_and_cores; wh_list=1; $count_runs" "$hosts_answers" "${all_hosts[@]}"
   reports=$(for host in "${all_hosts[@]}"; do host_report "$host" "$hosts_answers" "$(hostname -s)" "$mine" || exit 1; done)
   if [ $# = 1 ]; then printf '%s\n' "$reports"; else render_hosts <<<"$reports"; fi
 }
