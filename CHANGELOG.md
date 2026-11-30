@@ -4,6 +4,13 @@ This file lists the notable changes to workhorses, called claude-workhorses befo
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 `YYYY.M.BUILD`, where `BUILD` resets each month.
 
+## 2026.11.20
+
+### Fixed
+- On a machine whose awk is gawk, as on most Linux machines, every `wh` run on one named host printed
+  `awk: fatal: cannot use gawk builtin 'load' as variable name` and skipped that host's load check.
+  It runs the check now.
+
 ## 2026.11.19
 
 ### Changed
