@@ -172,14 +172,17 @@ events=$(jq -r --arg id "$last_id" 'select(.id == $id) | .event' "$run_log" | pa
 [ "$events" = "start synced end" ] || { echo "FAIL the last run logged '$events', wanted 'start synced end'" >&2; exit 1; }
 echo "ok   the run log marks when the copy was ready"
 
-# A job never reaches this machine's ssh agent: wh turns agent forwarding off on every connection,
-# whatever ~/.ssh/config says. The check means something only when this machine has an agent to forward.
-if [ -n "${SSH_AUTH_SOCK:-}" ]; then
-  agent=$("$wh" "$host" -- sh -c 'echo "${SSH_AUTH_SOCK:-unset}"' 2>/dev/null) || { echo "FAIL the ssh agent check's run failed" >&2; exit 1; }
-  [ "$agent" = unset ] || { echo "FAIL a job on $host sees an ssh agent at $agent" >&2; exit 1; }
-  echo "ok   a job sees no ssh agent from this machine"
+# A job never reaches this machine's ssh keys: wh turns agent forwarding off on every connection,
+# whatever ~/.ssh/config says. No key this machine's agent holds may show in the job's agent, if it has
+# one. The check means something only when this machine's agent holds a key.
+if laptop_keys=$(ssh-add -l 2>/dev/null) && [ -n "$laptop_keys" ]; then
+  job_keys=$("$wh" "$host" -- sh -c 'ssh-add -l 2>/dev/null || true' 2>/dev/null) || { echo "FAIL the ssh agent check's run failed" >&2; exit 1; }
+  while read -r _ fingerprint _; do
+    case "$job_keys" in *"$fingerprint"*) echo "FAIL a job on $host can use this machine's ssh key $fingerprint" >&2; exit 1 ;; esac
+  done <<<"$laptop_keys"
+  echo "ok   a job cannot use this machine's ssh keys"
 else
-  echo "skip a job sees no ssh agent: this machine has no agent to forward"
+  echo "skip a job cannot use this machine's ssh keys: this machine's agent holds none"
 fi
 
 # wh stop ends a run going: its job and the job's children on the host, its lock, and the run itself,

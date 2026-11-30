@@ -283,6 +283,9 @@ case "$command" in
       [ -f "$FAKE_PROBES/$target" ] || exit 255
       exec cat "$FAKE_PROBES/$target"
     fi
+    # A named host's load check asks only for the load and cores: an idle answer, so the checks never
+    # depend on how busy this machine is.
+    case "$command" in *wh_copy*) ;; *) printf '{ 0.10 0.10 0.10 }\n6\n'; exit 0 ;; esac
     exec bash -c "$command" ;;
 esac
 if [ "${FAKE_SSH_ONCE:-}" = 1 ]; then
@@ -563,7 +566,12 @@ rm "$scratch/probes/alpha@alpha.local"
 wh_three alpha -- true
 [ "$code" = 0 ] && [ "$(last_start_host)" = alpha ] || fail "one host named whose load check gets no answer: exit $code: $(cat "$scratch/err")"
 echo "ok   one host named that does not answer the load check is left to the run's own connection"
-probe alpha 0.10
+calls_before=$(wc -l <"$scratch/ssh-calls")
+wh_three nosuch -- true
+[ "$code" = 2 ] && [ "$(cat "$scratch/err")" = 'unknown workhorse "nosuch"; known: alpha beta gamma' ] &&
+  [ "$(wc -l <"$scratch/ssh-calls")" = "$calls_before" ] ||
+  fail "an unknown host named: exit $code, $(( $(wc -l <"$scratch/ssh-calls") - calls_before )) ssh calls: $(cat "$scratch/err")"
+echo "ok   an unknown host named is refused once, before any connection"
 probe alpha 0.10
 probe beta 7.00
 rm "$scratch/probes/gamma@gamma.local"

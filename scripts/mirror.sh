@@ -327,7 +327,7 @@ probe_hosts() {
       # set -e would end this subshell on a failed probe before it wrote the status.
       local status=0
       run_bounded "$seconds" "${workhorse_ssh[@]}" -o ConnectTimeout="$seconds" "$(ssh_target "$host")" "$script" \
-        >"$answers/$host" 2>/dev/null || status=$?
+        </dev/null >"$answers/$host" 2>/dev/null || status=$?
       echo "$status" >"$answers/$host.status"
     } &
   done
@@ -758,11 +758,12 @@ run() {
     picked=$(pick_host "$work") || blocked_unstarted auto "$dir" "${sub%/}" "$none_free
 $picked" "$@"
     read -r host pick_load pick_cores pick_runs <<<"$picked"
-  else
+  fi
+  target=$(ssh_target "$host")
+  if [ "$pick" = named ]; then
     too_busy=$(check_named_load "$host") || blocked_unstarted "$host" "$dir" "${sub%/}" "$host is too busy:
 $too_busy" "$@"
   fi
-  target=$(ssh_target "$host")
   run_host=$host run_target=$target run_work=$work run_owner="$(hostname -s) pid $$ since $(date '+%F %T')"
 
   log_start "$host" "$dir" "${sub%/}" "$@"

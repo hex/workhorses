@@ -24,8 +24,10 @@ missing or bad hosts file; without one, the command itself exited 2 (`make` exit
 fails).
 
 `wh` and `sync.sh` connect to a workhorse with ssh agent forwarding off, whatever `~/.ssh/config`
-says, so a job, or a dependency script it runs, cannot use this machine's ssh keys. A job that needs
-a key, to fetch a private repository say, needs one of its own on the workhorse.
+says, so a job they start, or a dependency script it runs, cannot use this machine's ssh keys. A job
+that needs a key, to fetch a private repository say, needs one of its own on the workhorse. Your own
+`ssh` to a workhorse still follows `~/.ssh/config`: set `ForwardAgent no` for the workhorses there
+to keep your keys off them in your own sessions too.
 
 ## Stopping a run
 
