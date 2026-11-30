@@ -17,8 +17,10 @@ This file lists the notable changes to workhorses, called claude-workhorses befo
 ### Security
 - `wh`, `sync.sh` and `/workhorses:setup` connect to workhorses with ssh agent forwarding off, whatever
   `~/.ssh/config` says. Before, a host whose ssh config forwarded the agent let every job, and every
-  dependency script it ran, use this machine's ssh keys while it ran. A plain `ssh` to a workhorse
-  still follows `~/.ssh/config`.
+  dependency script it ran, use this machine's ssh keys while it ran. A job that fetched a private
+  repository with those keys now needs a key of its own on the workhorse. A plain `ssh` to a workhorse
+  still follows `~/.ssh/config`. The session-start policy now names `-o ForwardAgent=no` for a job an
+  agent runs outside git by hand.
 
 ## 2026.11.18
 

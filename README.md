@@ -22,8 +22,9 @@ It picks the least busy workhorse, brings that machine's copy of the repository 
 (`.git` included, and only what changed after the first run), runs the command there and gives you
 its output and exit code, as if it had run here.
 
-Your agent knows when to use it. At the start of every session it gets a short policy (when to
-offload, when to stay local) and a table of your workhorses with their cores, RAM and installed tools.
+Your agent knows when to use it. At the start of a session it gets a short policy (when to offload,
+when to stay local) and a table of your workhorses with their cores, RAM and installed tools; an agent
+that drops startup context reads the same policy through the workhorse skill.
 It works with Claude Code, Codex, pi, OpenCode, Antigravity, GitHub Copilot CLI, Cursor, VS Code,
 Grok Build and Kimi Code; [docs/agents.md](docs/agents.md) says what each one gets.
 
@@ -110,9 +111,9 @@ each agent.
 | `wh stats` | Reports how the runs went, per host |
 | `bash provision/sync.sh` | Installs the tools file's tools, and applies host options, on every workhorse |
 
-The exit code is the command's own. `wh` adds three of its own: 124 when the job ran past
-`--timeout`, 3 with `BLOCKED` on stderr when the job did not run (the message says why), and 2
-with a message from `wh` for a usage or hosts-file error.
+The exit code is the command's own. `wh` adds a few of its own, these three most often: 124 when
+the job ran past `--timeout`, 3 with `BLOCKED` on stderr when the job did not run (the message says
+why), and 2 with a message from `wh` for a usage or hosts-file error.
 
 In Claude Code, a badge in the footer and a row above the prompt follow each run, with a progress
 bar and a Stop button, and `/workhorses` opens a pane with every host's load and runs:

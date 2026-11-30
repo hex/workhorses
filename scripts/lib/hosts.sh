@@ -2,8 +2,8 @@
 # ABOUTME: Both live in $WORKHORSES_CONFIG_DIR, by default ~/.config/workhorses; values are checked here and never evaluated.
 # shellcheck shell=bash
 
-# How every ssh to a workhorse starts: no password prompt, and no forwarded ssh agent, so a job on the
-# host can never use this machine's keys. rsync takes the same command through -e.
+# How every ssh wh and sync.sh make to a workhorse starts: no password prompt, and no forwarded ssh
+# agent, so a job they start can never use this machine's keys. rsync takes the same command through -e.
 workhorse_ssh=(ssh -o BatchMode=yes -o ForwardAgent=no)
 workhorse_rsh="${workhorse_ssh[*]}"
 
