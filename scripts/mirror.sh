@@ -334,6 +334,28 @@ probe_hosts() {
   wait
 }
 
+# One host named runs there over its core count: whoever named it may need a tool only that host has.
+# At twice its cores or more a job would only pile on, so this prints the host's load and fails. A host
+# that does not answer within 2 seconds, or answers something else, passes: the run's own connection
+# then says what is wrong with it.
+check_named_load() {
+  local host=$1 all_hosts=("$1") answers answer status load cores
+  answers=$(mktemp -d "${TMPDIR:-/tmp}/wh-load.XXXX")
+  probe_hosts 2 "$load_and_cores" "$answers"
+  answer=$(tr '\n' ' ' <"$answers/$host")
+  status=$(cat "$answers/$host.status")
+  rm -rf "$answers"
+  [ "$status" = 0 ] || return 0
+  case "$answer" in
+    "{ "*) read -r _ load _ _ _ cores _ <<<"$answer" ;;
+    *) read -r load _ _ _ _ cores _ <<<"$answer" ;;
+  esac
+  [[ $load =~ ^[0-9]+([.][0-9]+)?$ && $cores =~ ^[1-9][0-9]*$ ]] || return 0
+  awk -v load="$load" -v cores="$cores" 'BEGIN { exit !(load >= 2 * cores) }' || return 0
+  echo "$host: load $load of $cores cores, twice its cores or more; wait for it, name another host, or leave the host out so wh picks one"
+  return 1
+}
+
 # Asks every workhorse at once, for at most 2 seconds, for its load, its physical core count, its runs
 # going and whether it holds the copy $1 (a path under ~), lets choose_host pick, and names the choice
 # on stderr. Prints the chosen host with its load, cores and runs going, on one line. When none is free,
@@ -708,7 +730,7 @@ run() {
   # Seven digits at most, so the size in KB stays far inside shell arithmetic.
   [[ $tailscale_first_copy_mb =~ ^[1-9][0-9]{0,6}$ ]] ||
     { echo "mirror.sh run: WORKHORSES_TAILSCALE_FIRST_COPY_MB takes a whole number of MB from 1 to 9999999, not \"$tailscale_first_copy_mb\"" >&2; exit 2; }
-  local host=$1 dir sub main seed="" target work ignore rsync_excludes=() names=() pattern tracked none_free="no workhorse is free:" picked
+  local host=$1 dir sub main seed="" target work ignore rsync_excludes=() names=() pattern tracked none_free="no workhorse is free:" picked too_busy
   dir=$(cd "$2" && pwd -P)
   shift 2
   load_hosts || exit 2
@@ -736,6 +758,9 @@ run() {
     picked=$(pick_host "$work") || blocked_unstarted auto "$dir" "${sub%/}" "$none_free
 $picked" "$@"
     read -r host pick_load pick_cores pick_runs <<<"$picked"
+  else
+    too_busy=$(check_named_load "$host") || blocked_unstarted "$host" "$dir" "${sub%/}" "$host is too busy:
+$too_busy" "$@"
   fi
   target=$(ssh_target "$host")
   run_host=$host run_target=$target run_work=$work run_owner="$(hostname -s) pid $$ since $(date '+%F %T')"

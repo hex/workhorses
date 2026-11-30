@@ -112,7 +112,9 @@ answered within 2 seconds counts as unreachable.
 Name more than one host, comma-separated, when only some can run the job: `wh alpha,beta -- make` picks
 among those by the same rules, ties still going to the first in the hosts file, never the first
 named. When none of them is free, it ends `BLOCKED: none of alpha, beta is free:` with each host's
-reason. One named host runs the job there whatever its load.
+reason. One named host runs the job there over its core count too, since it may be the only host with
+what the job needs; at twice its cores or more the run ends `BLOCKED: alpha is too busy:` with its
+load. When a named host does not answer that check within 2 seconds, `wh` runs the job there anyway.
 
 ## What gets copied
 

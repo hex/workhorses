@@ -6,15 +6,18 @@ This file lists the notable changes to workhorses, called claude-workhorses befo
 
 ## Unreleased
 
+### Changed
+- A run on one named host ends `BLOCKED: <host> is too busy:` when that host's 1-minute load is
+  twice its cores or more. Before, a named host took every job whatever its load, and runs that named
+  one host piled onto it.
+- The README keeps only what workhorses is for, how to install it and the first run. The rest of it
+  moved, unchanged, into `docs/`: `usage.md`, `provisioning.md`, `linux-hosts.md`, `agents.md`,
+  `configuration.md` and `troubleshooting.md`.
+
 ### Security
 - `wh`, `sync.sh` and `/workhorses:setup` connect to workhorses with ssh agent forwarding off, whatever
   `~/.ssh/config` says. Before, a host whose ssh config forwarded the agent let every job, and every
   dependency script it ran, use this machine's ssh keys while it ran.
-
-### Changed
-- The README keeps only what workhorses is for, how to install it and the first run. The rest of it
-  moved, unchanged, into `docs/`: `usage.md`, `provisioning.md`, `linux-hosts.md`, `agents.md`,
-  `configuration.md` and `troubleshooting.md`.
 
 ## 2026.11.18
 

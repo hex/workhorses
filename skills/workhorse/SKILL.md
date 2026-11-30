@@ -45,7 +45,8 @@ wh alpha,beta --timeout 20m -- make    # the least busy of these
   busy, and it skips a host whose copy another run holds or a stale lock bars. When the job needs
   something only some hosts have (x86_64 or arm64, macOS or Linux, a tool), name every host that
   qualifies, comma-separated, and `wh` picks the least busy of those; name one host only when exactly
-  one qualifies. The table's Arch column says which host has which architecture, and each host's
+  one qualifies. A named host at twice its core count or more ends `BLOCKED: <host> is too busy:`;
+  wait and retry, or run locally when this machine can. The table's Arch column says which host has which architecture, and each host's
   record in the policy names its system and tools.
 - Always put `--` before the command. Bound every job with `--timeout` (`90s`, `30m`, `2h`): past
   it, `wh` stops the job and everything it started and exits 124. The hosts need no `gtimeout`.
@@ -149,7 +150,7 @@ holding the worktree's branch and index. Lock files (`*.lock`) stay on this mach
 | 124 | The command ran past `--timeout`; `wh` stopped it and everything it started. |
 | 143, 130, 129 | `wh stop`, `Ctrl-C` or a closed terminal stopped the run, and the job with it, unless `wh` says the job may still be running: then the host did not confirm the stop. |
 | 255 | The connection to the host dropped while the job ran. `wh` stopped the job there, or says it may still be running. A command that exits 255 itself returns it with no such message. |
-| 3, with `BLOCKED` on stderr | The command did not run. The message says why: no host free or reachable, another run holds the lock, someone removed the lock this run took before its job started, the lock is stale (the message says why and gives the command that removes it, which `wh` never runs itself), copying `.git` or the patch from this machine failed, git tracks files `wh` skips, or the repo's first copy on that host would send over 1 GB (`.git` and files together) through Tailscale (make it from a network that reaches the host without Tailscale, or name a host on this network). |
+| 3, with `BLOCKED` on stderr | The command did not run. The message says why: no host free or reachable, the one host named is at twice its cores or more, another run holds the lock, someone removed the lock this run took before its job started, the lock is stale (the message says why and gives the command that removes it, which `wh` never runs itself), copying `.git` or the patch from this machine failed, git tracks files `wh` skips, or the repo's first copy on that host would send over 1 GB (`.git` and files together) through Tailscale (make it from a network that reaches the host without Tailscale, or name a host on this network). |
 | 2 | With a usage or hosts-file message from `wh` on stderr: missing `--`, not inside a git repo, an unknown host, or a missing or bad hosts file. Without one, the command ran and exited 2 itself (`make` does when a build fails). |
 
 On 3, read the message and fix the cause. You may run a stale lock's `rm -r` command yourself only

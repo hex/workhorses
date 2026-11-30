@@ -275,17 +275,20 @@ command=$*
 cd "$FAKE_HOST_HOME"
 export HOME=$FAKE_HOST_HOME SSH_CONNECTION="10.0.0.2 5000 10.0.0.9 22"
 [ "${FAKE_SSH_DOWN:-}" != 1 ] || exit 255
-if [ "${FAKE_SSH_ONCE:-}" = 1 ]; then
-  [ ! -e "$FAKE_SSH_STATE" ] || exit 255
-  : >"$FAKE_SSH_STATE"
-fi
+# The load probe, which picks a host or checks a named one, is answered before the modes below count
+# commands: the first command they mean is the run's own.
 case "$command" in
   *hw.physicalcpu*)
     if [ -n "${FAKE_PROBES:-}" ]; then
       [ -f "$FAKE_PROBES/$target" ] || exit 255
       exec cat "$FAKE_PROBES/$target"
-    fi ;;
+    fi
+    exec bash -c "$command" ;;
 esac
+if [ "${FAKE_SSH_ONCE:-}" = 1 ]; then
+  [ ! -e "$FAKE_SSH_STATE" ] || exit 255
+  : >"$FAKE_SSH_STATE"
+fi
 case "$command" in *no-pid*) [ "${FAKE_SSH_STOP_DOWN:-}" != 1 ] || exit 255 ;; esac
 if [ "${FAKE_SSH_DROP:-}" = 1 ] && [ ! -e "$FAKE_SSH_STATE" ]; then
   : >"$FAKE_SSH_STATE"
@@ -541,11 +544,26 @@ wh_three gamma,beta -- true
 [ "$code" = 0 ] && [ "$(last_start_host)" = beta ] ||
   fail "a list of hosts in a tie: exit $code, ran on '$(last_start_host)': $(cat "$scratch/err")"
 echo "ok   a tie among the listed hosts goes to the hosts file's order, not the list's"
-probe alpha 9.00
+probe alpha 11.99
 wh_three alpha -- true
 [ "$code" = 0 ] && [ "$(last_start_host)" = alpha ] || fail "one host over its core count: exit $code: $(cat "$scratch/err")"
 [ "$(last_start_pick)" = '{"pick":"named","probe":null}' ] || fail "a run on a named host logged its pick as $(last_start_pick)"
-echo "ok   one host named runs there at any load, and logs it as named, with no probe"
+echo "ok   one host named runs there over its core count but under twice it, and logs it as named, with no probe"
+probe alpha 12.00
+wh_three alpha -- make test
+[ "$code" = 3 ] && [ "$(cat "$scratch/err")" = "mirror.sh run: BLOCKED: alpha is too busy:
+alpha: load 12.00 of 6 cores, twice its cores or more; wait for it, name another host, or leave the host out so wh picks one" ] ||
+  fail "one host named at twice its cores: exit $code: $(cat "$scratch/err")"
+got=$(tail -n 2 "$runs" | jq -c --arg repo "$repo" 'del(.id, .at, .pid, .session) | if .dir == $repo then .dir = "REPO" else . end')
+[ "$got" = '{"event":"start","host":"alpha","dir":"REPO","sub":"","command":"make test","pick":"named"}
+{"event":"end","exit":3,"reason":"alpha is too busy:"}' ] || fail "a named host too busy logged:
+$got"
+echo "ok   one host named at twice its cores or more is BLOCKED with its load, and the run logs its start and end"
+rm "$scratch/probes/alpha@alpha.local"
+wh_three alpha -- true
+[ "$code" = 0 ] && [ "$(last_start_host)" = alpha ] || fail "one host named whose load check gets no answer: exit $code: $(cat "$scratch/err")"
+echo "ok   one host named that does not answer the load check is left to the run's own connection"
+probe alpha 0.10
 probe alpha 0.10
 probe beta 7.00
 rm "$scratch/probes/gamma@gamma.local"
