@@ -22,7 +22,8 @@ cat >"$scratch/bin/sudo" <<'SH'
 echo "sudo $*" >>"$HOME/calls"
 SH
 # rsync waits while answers/copy-blocks exists, so a check can signal sync.sh mid-copy.
-printf '#!/bin/sh\necho "rsync $*" >>"%s/calls"\nwhile [ -f "%s/answers/copy-blocks" ]; do sleep 0.1; done\n[ -f "%s/answers/copy-works" ]\n' "$scratch" "$scratch" "$scratch" >"$scratch/bin/rsync"
+# Both stand-ins also record, in forwarding (never cleared), a call that leaves ssh agent forwarding on.
+printf '#!/bin/sh\necho "rsync $*" >>"%s/calls"\ncase " $* " in *" -o ForwardAgent=no "*) ;; *) echo "rsync $*" >>"%s/forwarding" ;; esac\nwhile [ -f "%s/answers/copy-blocks" ]; do sleep 0.1; done\n[ -f "%s/answers/copy-works" ]\n' "$scratch" "$scratch" "$scratch" "$scratch" >"$scratch/bin/rsync"
 # apply.sh and manifest.sh ask uname which OS they run on; this one says Darwin unless
 # APPLY_CHECK_UNAME names another, so the checks below run the same on a Mac and on Linux.
 printf '#!/bin/sh\n[ "$1" = -s ] || exec /usr/bin/uname "$@"\necho "${APPLY_CHECK_UNAME:-Darwin}"\n' >"$scratch/bin/uname"
@@ -34,11 +35,12 @@ cat >"$scratch/bin/ssh" <<'SH'
 #!/bin/bash
 # A password in any variable of ssh's environment is marked, so the checks below see it.
 if env | grep -q secret-pw-123; then echo "ssh PASSWORD-IN-ENV $*"; else echo "ssh $*"; fi >>"$APPLY_CHECK_SCRATCH/calls"
+case " $* " in (*" -o ForwardAgent=no "*) ;; (*) echo "ssh $*" >>"$APPLY_CHECK_SCRATCH/forwarding" ;; esac
 # The target is the first word that is no option and no option's value.
 target=""
 for word in "$@"; do
   case "$word" in
-    (-o | BatchMode=* | ConnectTimeout=*) ;;
+    (-o | BatchMode=* | ConnectTimeout=* | ForwardAgent=*) ;;
     (*) target=$word; break ;;
   esac
 done
@@ -317,20 +319,20 @@ printf '%s\n' "plain ok" >"$config/tools"
 rm "$config/sudo-password"
 expect_sync "a host that needs sudo without a helper" "workhorses: no executable sudo-password helper at $config/sudo-password
 beta: no sudo password; nothing was run" 1 beta
-[ "$(cat "$scratch/calls")" = "ssh -o BatchMode=yes -o ConnectTimeout=10 b uname -s" ] ||
+[ "$(cat "$scratch/calls")" = "ssh -o BatchMode=yes -o ForwardAgent=no -o ConnectTimeout=10 b uname -s" ] ||
   fail "sync.sh did more than ask beta's OS before it found no password: $(cat "$scratch/calls")"
 # alpha and gamma hold the lock of a run an older apply.sh started: its started file names no pid.
 for host in a g; do mkdir "$scratch/hosts/$host/workhorse.lock"; : >"$scratch/hosts/$host/workhorse.lock/started"; done
 expect_sync "a host that needs no sudo" "alpha: a sync is already running (~/workhorse.lock exists)" 1 alpha
-[ "$(cat "$scratch/calls")" = "ssh -o BatchMode=yes -o ConnectTimeout=10 a uname -s
-ssh -o BatchMode=yes -o ConnectTimeout=10 a /bin/bash -s -- take" ] ||
+[ "$(cat "$scratch/calls")" = "ssh -o BatchMode=yes -o ForwardAgent=no -o ConnectTimeout=10 a uname -s
+ssh -o BatchMode=yes -o ForwardAgent=no -o ConnectTimeout=10 a /bin/bash -s -- take" ] ||
   fail "sync.sh's calls for alpha: $(cat "$scratch/calls")"
 echo "ok   a host whose lines and options need no sudo syncs without a sudo-password helper"
 
 mkdir -p "$scratch/answers"
 printf 'Linux\n' >"$scratch/answers/b.os"
 expect_sync "a Linux host with host options" "beta runs Linux, where host options do not apply: remove no-sleep, wallpaper=Teal from its hosts line; nothing was run" 1 beta
-[ "$(cat "$scratch/calls")" = "ssh -o BatchMode=yes -o ConnectTimeout=10 b uname -s" ] ||
+[ "$(cat "$scratch/calls")" = "ssh -o BatchMode=yes -o ForwardAgent=no -o ConnectTimeout=10 b uname -s" ] ||
   fail "sync.sh went past the OS question for a Linux host with options: $(cat "$scratch/calls")"
 printf 'SunOS\n' >"$scratch/answers/a.os"
 expect_sync "a host that runs neither macOS nor Linux" "alpha: runs \"SunOS\", not macOS or Linux; nothing was run" 1 alpha
@@ -343,14 +345,14 @@ printf 'Linux\n' >"$scratch/answers/g.os"
 for line in "command-line-tools" "macports" "port git" "macos-harness" "unity 6000.3.28f1 8f082d2fe476"; do
   printf '%s\n' "after" "$line" >"$config/tools"
   expect_sync "$line on a Linux host" "gamma: ${line%% *} runs only on macOS: give its line @os=macos; nothing was run" 1 gamma
-  [ "$(cat "$scratch/calls")" = "ssh -o BatchMode=yes -o ConnectTimeout=10 g uname -s" ] ||
+  [ "$(cat "$scratch/calls")" = "ssh -o BatchMode=yes -o ForwardAgent=no -o ConnectTimeout=10 g uname -s" ] ||
     fail "sync.sh went past the OS question for $line on a Linux host: $(cat "$scratch/calls")"
 done
 # The line's own @os=macos keeps it from a Linux host, and that host's sync goes on.
 printf '%s\n' "port git @os=macos" >"$config/tools"
 expect_sync "a macOS-only line with @os=macos and a Linux host" "gamma: a sync is already running (~/workhorse.lock exists)" 1 gamma
-[ "$(cat "$scratch/calls")" = "ssh -o BatchMode=yes -o ConnectTimeout=10 g uname -s
-ssh -o BatchMode=yes -o ConnectTimeout=10 g /bin/bash -s -- take" ] ||
+[ "$(cat "$scratch/calls")" = "ssh -o BatchMode=yes -o ForwardAgent=no -o ConnectTimeout=10 g uname -s
+ssh -o BatchMode=yes -o ForwardAgent=no -o ConnectTimeout=10 g /bin/bash -s -- take" ] ||
   fail "sync.sh's calls for gamma with an @os=macos line: $(cat "$scratch/calls")"
 rm "$scratch/answers/g.os"
 printf '%s\n' "macos-harness" >"$config/tools"
@@ -365,7 +367,7 @@ chmod 700 "$config/sudo-password"
 expect_sync "a sync that starts" "beta: sync started; check with: $root/provision/sync.sh status beta" 0 beta
 grep -q '^ssh .*secret-pw-123' "$scratch/calls" && fail "the password is in an ssh command line: $(grep '^ssh .*secret-pw-123' "$scratch/calls")"
 grep -q '^ssh PASSWORD-IN-ENV' "$scratch/calls" && fail "the password is in ssh's environment: $(grep '^ssh PASSWORD-IN-ENV' "$scratch/calls")"
-[ "$(grep -B 1 -x 'stdin secret-pw-123' "$scratch/calls")" = "ssh -o BatchMode=yes b /bin/bash ~/workhorse/apply.sh start
+[ "$(grep -B 1 -x 'stdin secret-pw-123' "$scratch/calls")" = "ssh -o BatchMode=yes -o ForwardAgent=no b /bin/bash ~/workhorse/apply.sh start
 stdin secret-pw-123" ] || fail "the password does not reach the ssh that starts apply.sh on its stdin: $(cat "$scratch/calls")"
 [ "$(grep -c 'secret-pw-123' "$scratch/calls")" = 1 ] || fail "the password reaches more than the one ssh that starts the run: $(cat "$scratch/calls")"
 echo "ok   a started sync sends the password only on the stdin of the ssh that starts apply.sh, never in its environment or a command line"
@@ -373,7 +375,7 @@ echo "ok   a started sync sends the password only on the stdin of the ssh that s
 rmdir "$scratch/hosts/b/workhorse.lock"
 rm "$scratch/answers/start-works"
 expect_sync "a sync whose start fails" "beta: starting the run failed; nothing ran, and the lock is removed" 1 beta
-[ "$(tail -n 1 "$scratch/calls")" = "ssh -o BatchMode=yes -o ConnectTimeout=10 b rmdir ~/workhorse.lock" ] ||
+[ "$(tail -n 1 "$scratch/calls")" = "ssh -o BatchMode=yes -o ForwardAgent=no -o ConnectTimeout=10 b rmdir ~/workhorse.lock" ] ||
   fail "a failed start did not remove the lock: $(cat "$scratch/calls")"
 [ ! -e "$scratch/hosts/b/workhorse.lock" ] || fail "a failed start left beta's lock"
 rm "$scratch/answers/copy-works"
@@ -479,7 +481,7 @@ code=0
 wait "$sync_pid" || code=$?
 [ "$code" = 143 ] && [ "$(cat "$scratch/sync.out")" = "alpha: sync.sh was stopped by a signal; nothing ran, and the lock is removed" ] ||
   fail "sync.sh stopped mid-copy exited $code: '$(cat "$scratch/sync.out")'"
-[ "$(tail -n 1 "$scratch/calls")" = "ssh -o BatchMode=yes -o ConnectTimeout=10 a rmdir ~/workhorse.lock" ] && [ ! -e "$lock" ] ||
+[ "$(tail -n 1 "$scratch/calls")" = "ssh -o BatchMode=yes -o ForwardAgent=no -o ConnectTimeout=10 a rmdir ~/workhorse.lock" ] && [ ! -e "$lock" ] ||
   fail "sync.sh stopped mid-copy left the lock: $(cat "$scratch/calls")"
 rm "$scratch/answers/copy-works"
 echo "ok   sync.sh stopped by a signal while it holds a lock and no run has started frees the lock and exits 143"
@@ -551,5 +553,9 @@ expect_sync "hosts on one macOS release with different Command Line Tools, and a
 -plain v1
 +plain v2" 1 diff
 echo "ok   diff compares the Command Line Tools only among hosts on the same macOS release, and every other line across releases"
+
+grep -q '^ssh ' "$scratch/calls" || fail "the ssh stand-in recorded no calls"
+[ ! -s "$scratch/forwarding" ] || fail "sync.sh ran ssh or rsync without -o ForwardAgent=no: $(head -3 "$scratch/forwarding")"
+echo "ok   every ssh and rsync sync.sh runs turns agent forwarding off"
 
 echo "all sync and apply checks passed"

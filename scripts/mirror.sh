@@ -71,7 +71,7 @@ remote() {
   # printf -v, not a command substitution: after a write to a closed stderr, bash 3.2 would put the
   # failed text in front of the command.
   printf -v command '%q ' "$@"
-  ssh -o BatchMode=yes -o ConnectTimeout=10 "$target" "$command"
+  "${workhorse_ssh[@]}" -o ConnectTimeout=10 "$target" "$command"
 }
 
 blocked() {
@@ -326,7 +326,7 @@ probe_hosts() {
     {
       # set -e would end this subshell on a failed probe before it wrote the status.
       local status=0
-      run_bounded "$seconds" ssh -o BatchMode=yes -o ConnectTimeout="$seconds" "$(ssh_target "$host")" "$script" \
+      run_bounded "$seconds" "${workhorse_ssh[@]}" -o ConnectTimeout="$seconds" "$(ssh_target "$host")" "$script" \
         >"$answers/$host" 2>/dev/null || status=$?
       echo "$status" >"$answers/$host.status"
     } &
@@ -658,7 +658,7 @@ SCRIPT
 # which can match the worktree's in size (main and side) and in the whole second that openrsync's
 # protocol 29 compares, so a comparison by size and time would keep the main checkout's HEAD.
 sync_git() {
-  local dir=$1 target=$2 work=$3 common own ssh=(-e "ssh -o BatchMode=yes -o ConnectTimeout=10")
+  local dir=$1 target=$2 work=$3 common own ssh=(-e "$workhorse_rsh -o ConnectTimeout=10")
   common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir)
   own=$(git -C "$dir" rev-parse --absolute-git-dir)
   if [ "$common" = "$own" ]; then
@@ -686,7 +686,7 @@ patch_listed() {
   fi
   if [ ${#sends[@]} -gt 0 ]; then
     out=$(printf '%s\0' "${sends[@]}" | rsync -lti --executability --from0 --files-from=- \
-      -e "ssh -o BatchMode=yes -o ConnectTimeout=10" "$dir/" "$target:$work/") || return 1
+      -e "$workhorse_rsh -o ConnectTimeout=10" "$dir/" "$target:$work/") || return 1
     report_patched <<<"$out"
   fi
 }
@@ -832,7 +832,7 @@ $tracked"
     [ "$state" = warm ] || compare=(-c)
     echo "mirror.sh run: full walk: $reason" >&2
     out=$(rsync -rlti ${compare[@]+"${compare[@]}"} --executability --delete "${rsync_excludes[@]}" --exclude /.git \
-      -e "ssh -o BatchMode=yes -o ConnectTimeout=10" "$dir/" "$target:$work/") ||
+      -e "$workhorse_rsh -o ConnectTimeout=10" "$dir/" "$target:$work/") ||
       blocked "could not copy the laptop's changes from $dir to $host:~/$work"
     report_patched <<<"$out"
   fi

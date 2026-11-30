@@ -83,10 +83,14 @@ mangled mangled@mangled.local x86_64 6 16
 twice twice@twice.local x86_64 6 16
 linuxy linuxy@linuxy.local x86_64 6 16
 HOSTS
+# A call that leaves ssh agent forwarding on is recorded in FAKE_SSH_FORWARDING.
+export FAKE_SSH_FORWARDING=$scratch/ssh-forwarding
 cat >"$scratch/bin/ssh" <<'SSH'
 #!/bin/bash
 for script; do :; done
-case "$5" in
+case " $* " in *" -o ForwardAgent=no "*) ;; *) printf '%s\n' "$*" >>"$FAKE_SSH_FORWARDING" ;; esac
+# The target comes just before the script.
+case "${@: -2:1}" in
   cayde-wsl) HOME=$FAKE_HOSTS/cayde exec bash -c "$script" ;;
   xur@Xurs-Mac-mini.local) shell=bash; command -v zsh >/dev/null && shell=zsh; HOME=$FAKE_HOSTS/xur exec "$shell" -c "$script" ;;
   ikora@Ikoras-Mac-mini.local) HOME=$FAKE_HOSTS/ikora exec bash -c "$script" ;;
@@ -271,5 +275,8 @@ wait "$stopped" 2>/dev/null || true
 sleep 1.5
 [ -z "$(ls -A "$scratch/tmp")" ] || fail "wh hosts left $(ls -A "$scratch/tmp") in TMPDIR when stopped while making it"
 echo "ok   wh hosts removes its folder of answers when it reports, fails or is stopped, even while making it"
+
+[ ! -s "$scratch/ssh-forwarding" ] || fail "wh hosts ran ssh without -o ForwardAgent=no: $(head -1 "$scratch/ssh-forwarding")"
+echo "ok   wh hosts turns agent forwarding off"
 
 echo "wh hosts reports are right"

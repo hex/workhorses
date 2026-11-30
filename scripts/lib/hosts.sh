@@ -1,6 +1,11 @@
-# ABOUTME: Reads the workhorse hosts file and calls the user's sudo-password helper, for mirror.sh, sync.sh and the session-start policy.
+# ABOUTME: Reads the workhorse hosts file, calls the user's sudo-password helper and holds the ssh command every host call uses.
 # ABOUTME: Both live in $WORKHORSES_CONFIG_DIR, by default ~/.config/workhorses; values are checked here and never evaluated.
 # shellcheck shell=bash
+
+# How every ssh to a workhorse starts: no password prompt, and no forwarded ssh agent, so a job on the
+# host can never use this machine's keys. rsync takes the same command through -e.
+workhorse_ssh=(ssh -o BatchMode=yes -o ForwardAgent=no)
+workhorse_rsh="${workhorse_ssh[*]}"
 
 # The folder that holds the hosts file and the sudo-password helper.
 workhorses_config_dir() {

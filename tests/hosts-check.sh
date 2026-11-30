@@ -188,7 +188,7 @@ expect_password "a helper that prints nothing is refused" \
 # probe-host.sh asks a host over ssh for its architecture, cores and memory and prints a hosts line.
 # An ssh that answers from $config/answer, and records its calls, stands first on PATH.
 mkdir -p "$config/bin"
-printf '#!/bin/sh\necho "ssh $*" >>"%s/ssh-calls"\ncat "%s/answer"\n' "$config" "$config" >"$config/bin/ssh"
+printf '#!/bin/sh\necho "ssh $*" >>"%s/ssh-calls"\ncase " $* " in *" -o ForwardAgent=no "*) ;; *) echo "ssh $*" >>"%s/ssh-forwarding" ;; esac\ncat "%s/answer"\n' "$config" "$config" "$config" >"$config/bin/ssh"
 chmod +x "$config/bin/ssh"
 
 # Runs probe-host.sh with $3... and compares stdout+stderr and the exit code.
@@ -219,5 +219,8 @@ expect_probe "a Linux host's aarch64 is the hosts file's arm64" "pi pi arm64 4 8
 printf '%s\n' i386 6 17179869184 >"$config/answer"
 expect_probe "an answer that is not a host this plugin knows is refused" \
 "workhorses: studio answered \"i386 6 17179869184\", not an architecture (x86_64 or arm64), a core count and a memory size" 1 studio gamma
+
+[ ! -s "$config/ssh-forwarding" ] || { echo "FAIL probe-host.sh ran ssh without -o ForwardAgent=no: $(head -1 "$config/ssh-forwarding")" >&2; exit 1; }
+echo "ok   probe-host.sh turns agent forwarding off"
 
 echo "all hosts-file and helper checks passed"

@@ -22,7 +22,7 @@ fi
 
 # Linux counts physical cores as the distinct core and socket pairs lscpu lists (nproc counts
 # hyperthreads too), and memory as MemTotal, which /proc/meminfo gives in kB.
-answer=$(run_bounded 20 ssh -o BatchMode=yes -o ConnectTimeout=10 "$target" \
+answer=$(run_bounded 20 "${workhorse_ssh[@]}" -o ConnectTimeout=10 "$target" \
   'uname -m; if [ "$(uname -s)" = Darwin ]; then /usr/sbin/sysctl -n hw.physicalcpu hw.memsize; else lscpu -p=core,socket | grep -v "^#" | sort -u | wc -l; echo $(($(sed -n "s/^MemTotal: *\([0-9]*\) kB$/\1/p" /proc/meminfo) * 1024)); fi') ||
   { echo "workhorses: $target did not answer over ssh (BatchMode, so it needs your key)" >&2; exit 1; }
 read -r arch cores memory <<<"$(tr '\n' ' ' <<<"$answer")" || true

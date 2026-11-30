@@ -23,6 +23,10 @@ why. Exit 2 with a usage or hosts-file message from `wh` on stderr is a usage er
 missing or bad hosts file; without one, the command itself exited 2 (`make` exits 2 when a build
 fails).
 
+`wh` and `sync.sh` connect to a workhorse with ssh agent forwarding off, whatever `~/.ssh/config`
+says, so a job, or a dependency script it runs, cannot use this machine's ssh keys. A job that needs
+a key, to fetch a private repository say, needs one of its own on the workhorse.
+
 ## Stopping a run
 
 `wh ps` lists the runs going from this machine, one a line: the run's number, its host, how long it

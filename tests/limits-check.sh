@@ -261,8 +261,13 @@ name=$(printf 'repo-%s' "$(printf '%s' "$repo" | shasum | cut -c1-8)")
 #   FAKE_PROBES=<dir>      the probe that picks a host gets <dir>/<ssh target> as that host's answer,
 #                          or no answer when that file is missing; every host shares FAKE_HOST_HOME
 # Watchman stands in as one that cannot answer, so every run walks the copy.
+# Every call is recorded in FAKE_SSH_CALLS, and one without -o ForwardAgent=no also in FAKE_SSH_FORWARDING:
+# a job must never reach this machine's ssh agent.
+export FAKE_SSH_CALLS=$scratch/ssh-calls FAKE_SSH_FORWARDING=$scratch/ssh-forwarding
 cat >"$scratch/fake-bin/ssh" <<'SSH'
 #!/bin/bash
+printf '%s\n' "$*" >>"$FAKE_SSH_CALLS"
+case " $* " in *" -o ForwardAgent=no "*) ;; *) printf '%s\n' "$*" >>"$FAKE_SSH_FORWARDING" ;; esac
 while [ $# -gt 0 ]; do case "$1" in -o | -l | -p) shift 2 ;; -*) shift ;; *) break ;; esac; done
 target=$1
 shift
@@ -639,5 +644,9 @@ WORKHORSES_TAILSCALE_FIRST_COPY_MB=10000000 expect_wh "a Tailscale first-copy li
 "mirror.sh run: WORKHORSES_TAILSCALE_FIRST_COPY_MB takes a whole number of MB from 1 to 9999999, not \"10000000\"" 2 alpha -- true
 WORKHORSES_TAILSCALE_FIRST_COPY_MB=9999999 expect_wh "the largest Tailscale first-copy limit gets as far as the hosts file" \
 "workhorses: no hosts file at $scratch/no-config/hosts; the README's First run section shows one" 2 alpha -- true
+
+[ -s "$scratch/ssh-calls" ] || fail "the fake ssh recorded no calls"
+[ ! -s "$scratch/ssh-forwarding" ] || fail "ssh ran without -o ForwardAgent=no: $(head -3 "$scratch/ssh-forwarding")"
+echo "ok   every ssh mirror.sh and its rsync ran turns agent forwarding off"
 
 echo "all limit checks passed"

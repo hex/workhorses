@@ -172,6 +172,16 @@ events=$(jq -r --arg id "$last_id" 'select(.id == $id) | .event' "$run_log" | pa
 [ "$events" = "start synced end" ] || { echo "FAIL the last run logged '$events', wanted 'start synced end'" >&2; exit 1; }
 echo "ok   the run log marks when the copy was ready"
 
+# A job never reaches this machine's ssh agent: wh turns agent forwarding off on every connection,
+# whatever ~/.ssh/config says. The check means something only when this machine has an agent to forward.
+if [ -n "${SSH_AUTH_SOCK:-}" ]; then
+  agent=$("$wh" "$host" -- sh -c 'echo "${SSH_AUTH_SOCK:-unset}"' 2>/dev/null) || { echo "FAIL the ssh agent check's run failed" >&2; exit 1; }
+  [ "$agent" = unset ] || { echo "FAIL a job on $host sees an ssh agent at $agent" >&2; exit 1; }
+  echo "ok   a job sees no ssh agent from this machine"
+else
+  echo "skip a job sees no ssh agent: this machine has no agent to forward"
+fi
+
 # wh stop ends a run going: its job and the job's children on the host, its lock, and the run itself,
 # which exits 143 and logs the end as stopped. The job's child writes its pid outside the copy, where
 # the next run's patch leaves it.

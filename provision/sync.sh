@@ -46,7 +46,7 @@ stage_host() {
 # its ssh reported a failure, keeps its lock: rmdir refuses a folder that is not empty.
 release_lock() {
   local host=$1 target=$2 reason=$3
-  if ssh -o BatchMode=yes -o ConnectTimeout=10 "$target" 'rmdir ~/workhorse.lock' 2>/dev/null; then
+  if "${workhorse_ssh[@]}" -o ConnectTimeout=10 "$target" 'rmdir ~/workhorse.lock' 2>/dev/null; then
     echo "$host: $reason; nothing ran, and the lock is removed" >&2
   else
     echo "$host: $reason, and ~/workhorse.lock stays: a run may have started; \`$0 status $host\` shows it, and if none runs, \`ssh $target 'rm -r ~/workhorse.lock'\` removes it" >&2
@@ -56,7 +56,7 @@ release_lock() {
 # Runs provision/host/sync-state.sh with argument $2 (status or take) on host $1's /bin/bash, sent on stdin,
 # so a host synced by an older sync.sh answers the same.
 sync_state() {
-  ssh -o BatchMode=yes -o ConnectTimeout=10 "$1" "/bin/bash -s -- $2" <"$provision/host/sync-state.sh"
+  "${workhorse_ssh[@]}" -o ConnectTimeout=10 "$1" "/bin/bash -s -- $2" <"$provision/host/sync-state.sh"
 }
 
 # Prints why the state line $1, "crashed <reason> [<pid>]" from sync-state.sh, reads as crashed.
@@ -87,7 +87,7 @@ stop_holding_lock() {
 learn_host_os() {
   local host=$1 index answer code=0
   index=$(host_index "$host") || return 1
-  answer=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$(ssh_target "$host")" uname -s) || code=$?
+  answer=$("${workhorse_ssh[@]}" -o ConnectTimeout=10 "$(ssh_target "$host")" uname -s) || code=$?
   case "$code:$answer" in
     0:Darwin) host_os[index]=macos ;;
     0:Linux) host_os[index]=linux ;;
@@ -149,12 +149,12 @@ start_sync() {
   if ! stage=$(mktemp -d "${TMPDIR:-/tmp}/workhorse-stage.XXXX"); then
     failed="making a staging folder failed"
   elif ! { stage_host "$host" "$stage" &&
-    rsync -a --delete --exclude /run.log --exclude /run.status --exclude /manifest "$stage/" "$target:workhorse/"; }; then
+    rsync -a --delete -e "$workhorse_rsh" --exclude /run.log --exclude /run.status --exclude /manifest "$stage/" "$target:workhorse/"; }; then
     failed="copying the workhorse files failed"
   # The password crosses on the ssh session's stdin, from the printf builtin: never in an environment
   # variable the host's login shell would hold while it reads its startup file, never in a command line.
   # apply.sh hands it only to the steps that need it.
-  elif ! printf '%s\n' "$sudo_pw" | ssh -o BatchMode=yes "$target" '/bin/bash ~/workhorse/apply.sh start'; then
+  elif ! printf '%s\n' "$sudo_pw" | "${workhorse_ssh[@]}" "$target" '/bin/bash ~/workhorse/apply.sh start'; then
     failed="starting the run failed"
   fi
   trap - INT TERM HUP
@@ -207,7 +207,7 @@ show_status() {
   [[ $answer == ended* ]] || return $result
   manifests="$(workhorses_state_dir)/manifests"
   mkdir -p "$manifests" || return 1
-  if ssh -o BatchMode=yes -o ConnectTimeout=10 "$target" 'cat ~/workhorse/manifest' >"$manifests/$host.new" &&
+  if "${workhorse_ssh[@]}" -o ConnectTimeout=10 "$target" 'cat ~/workhorse/manifest' >"$manifests/$host.new" &&
     grep -q '^#synced ' "$manifests/$host.new" && mv "$manifests/$host.new" "$manifests/$host"; then
     echo "manifest stored: $manifests/$host"
   else
@@ -261,7 +261,7 @@ diff_hosts() {
   for host in "${host_names[@]}"; do
     code=0
     # A first line "#sync-lock" marks a host whose sync holds its lock, which may be mid-install.
-    ssh -o BatchMode=yes -o ConnectTimeout=10 "$(ssh_target "$host")" '[ ! -d ~/workhorse.lock ] || echo "#sync-lock"; /bin/bash ~/workhorse/manifest.sh' >"$manifests/$host" || code=$?
+    "${workhorse_ssh[@]}" -o ConnectTimeout=10 "$(ssh_target "$host")" '[ ! -d ~/workhorse.lock ] || echo "#sync-lock"; /bin/bash ~/workhorse/manifest.sh' >"$manifests/$host" || code=$?
     case $code in
       0)
         [ "$(head -n 1 "$manifests/$host")" != "#sync-lock" ] ||
