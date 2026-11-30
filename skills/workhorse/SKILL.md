@@ -142,6 +142,10 @@ branch and index: `jest --onlyChanged`, `--changedSince`, `git describe` and dif
 give this machine's answer. Started from a linked worktree, the copy is an ordinary repository
 holding the worktree's branch and index. Lock files (`*.lock`) stay on this machine.
 
+`wh` connects with ssh agent forwarding off, so a job cannot use this machine's ssh keys. A job that
+fetches a private repository fails with `Permission denied (publickey)` unless the host has a key of
+its own; say so rather than turning forwarding back on.
+
 ## Exit codes
 
 | Code | Meaning |
