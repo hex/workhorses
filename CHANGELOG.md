@@ -4,6 +4,14 @@ This file lists the notable changes to workhorses, called claude-workhorses befo
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 `YYYY.M.BUILD`, where `BUILD` resets each month.
 
+## Unreleased
+
+### Fixed
+- `scripts/publish.sh` refreshes OpenCode with the plain `opencode plugin update`, run until
+  `opencode plugin list` shows the release's commit, at most three times. OpenCode refuses the
+  targeted `opencode plugin update github:hex/workhorses` as not configured, so every release since
+  2026.11.18 needed the refresh by hand.
+
 ## 2026.12.1
 
 ### Added

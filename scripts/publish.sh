@@ -108,8 +108,21 @@ refresh() {
 claude_code() { claude plugin marketplace update hex-plugins && claude plugin update workhorses@hex-plugins; }
 codex_cli() { codex plugin marketplace upgrade && codex plugin add workhorses@hex-plugins; }
 pi_cli() { pi update git:github.com/hex/workhorses; }
-# The first update after a release says the plugin is not configured; the second updates it.
-opencode_cli() { opencode plugin update github:hex/workhorses || true; opencode plugin update github:hex/workhorses; }
+# OpenCode refuses the targeted form, opencode plugin update github:hex/workhorses, as "not configured".
+# The plain form updates every package plugin; on its first run after a release it can answer "No plugin
+# updates available" and update only on the next (OpenCode 2.1.3 and 2.3.2). So it runs until opencode plugin
+# list shows the release's commit for workhorses, at most three times.
+opencode_cli() {
+  local release installed="" attempt
+  release=$(git rev-parse "$tag^{commit}")
+  for attempt in 1 2 3; do
+    opencode plugin update || return 1
+    installed=$(opencode plugin list | awk '$1 == "workhorses" {print $2}')
+    if [ -n "$installed" ] && [[ $release == "$installed"* ]]; then return 0; fi
+  done
+  echo "publish.sh: OpenCode lists workhorses at ${installed:-no version} after $attempt updates, not ${release:0:7}" >&2
+  return 1
+}
 # Antigravity installs from this checkout, which is now at the release.
 antigravity() { agy plugin uninstall workhorses && agy plugin install "$PWD"; }
 # npx's -y does not answer the plugins CLI's own question; --yes does.
