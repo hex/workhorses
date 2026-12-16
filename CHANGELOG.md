@@ -11,8 +11,7 @@ This file lists the notable changes to workhorses, called claude-workhorses befo
   machine's run log names and that no longer exist here, such as removed worktrees and scratch clones.
   It reports each copy it removes and each host's free space before and after, and leaves a copy that
   a run holds or a stale lock bars, saying why. `--dry-run` lists what it would remove. Before, those
-  copies stayed until someone removed them by hand: 1065 of them on seven hosts, about 123 GB on the
-  five measured.
+  copies stayed until someone removed them by hand.
 
 ### Changed
 - `clean` is a `wh` command, so the hosts file refuses it as a host name, as it refuses `ps`, `stop`,

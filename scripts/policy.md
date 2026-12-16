@@ -12,6 +12,7 @@ timeout and 3 with BLOCKED means the job did not run. Exit 2 is bad usage or hos
 when wh says so on stderr; else the command itself exited 2, as make does on a failed build.
 Make a first copy over 1 GB on a network that reaches the host without Tailscale.
 See the workhorse skill for cache exclusions, host selection and first-run details.
+After removing a worktree or clone that wh ran from, run `wh clean` to remove its copies on the hosts.
 
 Provision only with `bash @SYNC@`. Recipes in `@CONFIG@/tools` accept @arch, @os and
 @hosts filters. If the job needs a missing or newer tool, use the question tool to show
