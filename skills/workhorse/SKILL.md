@@ -186,6 +186,6 @@ when there is one.
 - Never remove the copies under `~/work/` on the hosts by hand; other agents reuse them. After you
   remove a worktree or a scratch clone that `wh` ran from, run `wh clean`: it removes only the copies
   of folders gone from this machine, and leaves any that a run holds. It exits 1 when a host did not
-  answer or a copy could not go whole, and the report says which.
+  answer, a copy could not go whole or a host refused a name, and the report says which.
 - No sudo or installs outside the copy on a host without asking the user.
 - Bring back logs and reports, not built files.

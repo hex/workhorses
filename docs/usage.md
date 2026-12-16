@@ -169,8 +169,8 @@ mounted counts as gone too. The free space is the space left on the filesystem t
 `~/work`, where 1 GB is 1024³ bytes.
 
 `wh clean` exits 0 when every host answered, copies it skipped included. It exits 1 when a host was
-unreachable or answered something else, which the report shows as plain text, or when `rm` could
-not remove a copy whole; it still cleans the other hosts. It drops a host that stops answering after
+unreachable or answered something else, which the report shows as plain text, when `rm` could
+not remove a copy whole, or when a host refused a name as no copy's; it still cleans the other hosts. It drops a host that stops answering after
 about a minute of silence. It exits 2 on any other argument, an unknown host, or a missing or
 bad hosts file. With no run log, or no folder of it gone, it says so in one line and asks no host.
 
