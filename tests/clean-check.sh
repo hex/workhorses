@@ -120,6 +120,24 @@ $(cat "$scratch/out")"
 [ "$(cd "$w" && find . | LC_ALL=C sort)" = "$before" ] || fail "a copy whose lock is in the way was touched: $(cd "$w" && find . | LC_ALL=C sort)"
 echo "ok   a copy whose lock is in the way stays with its lock, which the host names: running, preparing or stale"
 
+# When the lock cannot be made and none is there, as in a ~/work that is read-only or full, the copy stays
+# and lock_state's word for the lock, free, is named. Root makes the lock anyway, so root skips this.
+if [ "$(id -u)" != 0 ]; then
+  home=$scratch/readonly
+  w=$home/work
+  mkdir -p "$w/gone-11111111"
+  chmod 555 "$w"
+  on_host "$home" remove <<<"gone-11111111"
+  chmod 755 "$w"
+  want=$(printf 'free\tK\nheld\tgone-11111111\tfree\nfree\tK')
+  [ "$code" = 0 ] && [ "$(cat "$scratch/out")" = "$want" ] || fail "a copy whose lock cannot be made: wanted exit 0 and
+$want
+got exit $code and
+$(cat "$scratch/out")"
+  [ -d "$w/gone-11111111" ] || fail "a copy whose lock cannot be made was removed"
+  echo "ok   a copy whose lock cannot be made stays, and the host says no lock is there"
+fi
+
 # A dry run names what it would remove and what a lock holds, as the removal would, and changes nothing: no
 # copy goes and no lock is taken. It prints no second free line, as the space has not changed.
 home=$scratch/dry
