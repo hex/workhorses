@@ -1,6 +1,8 @@
 #!/bin/bash
 # ABOUTME: Checks wh clean: the host side that removes work copies, and the report and exit code built from each host's answer; no host is contacted.
 # ABOUTME: Usage: tests/clean-check.sh; exits 1 on the first wrong line.
+# lock_state, count_runs and clean_on_host come from mirror.sh through eval, which shellcheck cannot follow.
+# shellcheck disable=SC2154
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd -P)
@@ -186,5 +188,261 @@ $got
 wanted
 $want"
 echo "ok   while it removes a copy its lock reads as a run going; stopped then, it frees that lock, the .times already gone"
+
+# The laptop side names the copies of a run log's folders all at once, with work_names, which must name each
+# as work_name, the name every run gives its copy, does: odd characters, a leading dash, no folder name, and
+# more than nine paths, so the hashes cannot come back in another order.
+eval "$(sed -n '/^work_name() /p; /^work_names() {$/,/^}$/p' "$mirror")"
+paths=$(printf '%s\n' /Users/a/proj "/tmp/with space/my repo" /tmp/ünï/çødé /tmp/x/-lead /tmp/x/dots.v1.2_x-y \
+  "/tmp/x/emoji🙂 x" / /tmp/a/b/c /tmp/p10 /tmp/p11 /tmp/p12)
+want=$(while IFS= read -r path; do work_name "$path"; done <<<"$paths")
+mkdir "$scratch/hashes"
+got=$(work_names "$scratch/hashes" <<<"$paths")
+[ "$got" = "$want" ] || fail "work_names named
+$got
+where work_name names
+$want"
+echo "ok   work_names names each folder's copy as work_name does"
+
+# wh clean end to end, with a fake ssh first on PATH. For cayde (no ~/work yet), xur and ikora it runs the
+# host side in a scratch home of that host, under bash and (xur, where zsh is installed) zsh as the login
+# shell; eris refuses the connection, canned answers a removal with set free space, odd answers something
+# that is not the host side's answer, and slow never answers. Every call is recorded, and a call without
+# agent forwarding off, or without the keepalive that ends a connection to a host that stops answering.
+laptop=$scratch/laptop
+config=$scratch/config
+mkdir -p "$scratch/bin" "$scratch/tmp" "$laptop/.local/state/workhorse" "$config" \
+  "$scratch/hosts/cayde" "$scratch/hosts/xur/work" "$scratch/hosts/ikora/work"
+cat >"$config/hosts" <<'HOSTS'
+cayde cayde-wsl x86_64 6 16
+xur xur@xur.local x86_64 6 16
+ikora ikora@ikora.local x86_64 6 16
+eris eris@192.168.1.98 arm64 10 16
+canned canned@canned.local x86_64 6 16
+odd odd@odd.local x86_64 6 16
+HOSTS
+export FAKE_SSH_CALLS=$scratch/ssh-calls FAKE_SSH_UNSAFE=$scratch/ssh-unsafe FAKE_HOSTS=$scratch/hosts FAKE_SLOW_PID=$scratch/slow-pid
+cat >"$scratch/bin/ssh" <<'SSH'
+#!/bin/bash
+for script; do :; done
+printf '%s\n' "$*" >>"$FAKE_SSH_CALLS"
+printf '%s\n' "${@: -2:1}" >>"$FAKE_SSH_CALLS.targets"
+# The options and the target, without the command.
+options="${*:1:$# - 1}"
+case " $options " in *" -o ForwardAgent=no "*) ;; *) printf 'forwarding: %s\n' "$options" >>"$FAKE_SSH_UNSAFE" ;; esac
+case " $options " in *" -o ServerAliveInterval="[1-9]*) ;; *) printf 'no keepalive: %s\n' "$options" >>"$FAKE_SSH_UNSAFE" ;; esac
+case " $options " in *" -o ServerAliveCountMax="[1-9]*) ;; *) printf 'no keepalive count: %s\n' "$options" >>"$FAKE_SSH_UNSAFE" ;; esac
+# The target comes just before the command.
+case "${@: -2:1}" in
+  cayde-wsl) HOME=$FAKE_HOSTS/cayde exec bash -c "$script" ;;
+  xur@xur.local) shell=bash; command -v zsh >/dev/null && shell=zsh; HOME=$FAKE_HOSTS/xur exec "$shell" -c "$script" ;;
+  ikora@ikora.local) HOME=$FAKE_HOSTS/ikora exec bash -c "$script" ;;
+  eris@192.168.1.98) exit 255 ;;
+  canned@canned.local)
+    IFS= read -r first
+    case "$script" in
+      *" _ dry "*) printf 'free\t104857600\nwould\t%s\n' "$first" ;;
+      *) printf 'free\t104857600\nremoved\t%s\nfree\t115867648\n' "$first" ;;
+    esac ;;
+  odd@odd.local) printf 'Last login: Thu Nov 26 \033[1mon ttys000\nfree\tplenty\n' ;;
+  slow@slow.local) echo $$ >"$FAKE_SLOW_PID"; exec sleep 30 ;;
+  *) echo "fake ssh: unexpected arguments: $*" >&2; exit 99 ;;
+esac
+SSH
+chmod +x "$scratch/bin/ssh"
+wh() {
+  HOME=$laptop WORKHORSES_CONFIG_DIR=$config TMPDIR=$scratch/tmp PATH=$scratch/bin:$PATH "$BASH" "$here/../bin/wh" "$@"
+}
+
+# A bad argument, a second host list, an unknown or empty host name: exit 2 with the message, and no host asked.
+for case in "--bogus|usage: wh clean [host[,host...]] [--dry-run]" \
+  "xur ikora|usage: wh clean [host[,host...]] [--dry-run]" \
+  "--dry-run --dry-run|usage: wh clean [host[,host...]] [--dry-run]" \
+  "nosuch|unknown workhorse \"nosuch\"; known: cayde xur ikora eris canned odd" \
+  "xur,|unknown workhorse \"\"; known: cayde xur ikora eris canned odd"; do
+  args=${case%%|*} want=${case#*|}
+  code=0
+  # shellcheck disable=SC2086 # one argument a word
+  wh clean $args >"$scratch/out" 2>"$scratch/err" || code=$?
+  [ "$code" = 2 ] && [ "$(cat "$scratch/err")" = "$want" ] && [ ! -s "$scratch/out" ] ||
+    fail "wh clean $args: wanted exit 2 and '$want', got exit $code: $(cat "$scratch/err" "$scratch/out")"
+done
+[ ! -e "$scratch/ssh-calls" ] || fail "wh clean asked a host after a usage error: $(cat "$scratch/ssh-calls")"
+echo "ok   wh clean with a bad argument, or an unknown or empty host name, exits 2 with the message and asks no host"
+
+# With no run log, or none of its folders gone, wh clean says so in one line, exits 0 and asks no host. A
+# start line whose folder is not an absolute path, or is no string, names no folder.
+log=$laptop/.local/state/workhorse/runs.jsonl
+code=0
+wh clean >"$scratch/out" 2>"$scratch/err" || code=$?
+[ "$code" = 0 ] && [ "$(cat "$scratch/out")" = "wh clean: no run log at $log, so no copy to remove" ] && [ ! -s "$scratch/err" ] ||
+  fail "wh clean with no run log: exit $code: $(cat "$scratch/out" "$scratch/err")"
+mkdir -p "$laptop/live"
+{
+  jq -nc --arg dir "$laptop/live" '{event: "start", id: "r1", at: 1, host: "xur", dir: $dir, sub: "", command: "make", pid: 1}'
+  jq -nc '{event: "start", id: "r2", at: 2, host: "xur", dir: "rel/dir", sub: "", command: "make", pid: 2}'
+  jq -nc '{event: "start", id: "r3", at: 3, host: "xur", dir: null, sub: "", command: "make", pid: 3}'
+} >"$log"
+code=0
+wh clean >"$scratch/out" 2>"$scratch/err" || code=$?
+[ "$code" = 0 ] && [ "$(cat "$scratch/out")" = "wh clean: no folder the run log names is gone from this machine, so no copy to remove" ] &&
+  [ ! -s "$scratch/err" ] || fail "wh clean with no folder gone: exit $code: $(cat "$scratch/out" "$scratch/err")"
+[ ! -e "$scratch/ssh-calls" ] || fail "wh clean asked a host with nothing to remove: $(cat "$scratch/ssh-calls")"
+[ -z "$(ls -A "$scratch/tmp")" ] || fail "wh clean left $(ls -A "$scratch/tmp") in TMPDIR"
+echo "ok   with no run log, or no folder of it gone, wh clean says so, exits 0 and asks no host"
+
+# The copies on the hosts. A copy's name is its folder's name and the first 8 hex digits of the SHA-1 of the
+# folder's path. The folders gone from the laptop: gone-a, whose copy is on xur with every file beside it
+# and on ikora; gone-run and gone-prep, on xur, whose copies a run holds, its job going or still copying;
+# gone-stale, on ikora, whose lock's process is gone; gone-strays, on ikora, of which only files beside the
+# copy are left. Also on xur: the copy of live, which is still on the laptop, of rel/dir, which a start line
+# names, and one no start line names.
+work_of() { printf '%s-%s' "${1##*/}" "$(printf '%s' "$1" | shasum | cut -c1-8)"; }
+for name in gone-a gone-run gone-prep gone-stale gone-strays; do
+  jq -nc --arg dir "$laptop/$name" '{event: "start", id: "r", at: 4, host: "xur", dir: $dir, sub: "", command: "make", pid: 4}' >>"$log"
+done
+a=$(work_of "$laptop/gone-a") run=$(work_of "$laptop/gone-run") prep=$(work_of "$laptop/gone-prep")
+stale=$(work_of "$laptop/gone-stale") strays=$(work_of "$laptop/gone-strays")
+live=$(work_of "$laptop/live") rel=$(work_of rel/dir)
+x=$scratch/hosts/xur/work i=$scratch/hosts/ikora/work
+mkdir -p "$x/$a/sub" "$x/$run/sub" "$x/$run.lock" "$x/$prep" "$x/$prep.lock" "$x/$live" "$x/$rel" "$x/stranger-12345678" \
+  "$i/$a" "$i/$stale" "$i/$stale.lock"
+for beside in times listing clock limit refused listing.now listing.new; do echo x >"$x/$a.$beside"; done
+echo $$ >"$x/$run.lock/pid"
+echo "$dead" >"$i/$stale.lock/pid"
+echo x >"$i/$strays.listing"
+echo x >"$i/$strays.clock"
+hosts_tree() { (cd "$scratch/hosts" && find . | LC_ALL=C sort); }
+
+# A dry run reports each host in the hosts file's order: what it would remove, what a lock holds, a stale
+# lock with the command that removes it, the free space, an unreachable host and an answer of another shape
+# as plain text. It exits 1, as a host did not answer as expected, and changes nothing on any host.
+# The free space of the hosts that run the host side is this machine's, so it is checked for shape only.
+before=$(hosts_tree)
+code=0
+wh clean --dry-run >"$scratch/out" 2>"$scratch/err" || code=$?
+got=$(sed -E '/^(cayde|xur|ikora):/s/[0-9]+[.][0-9] GB/F GB/g' "$scratch/out")
+want="cayde: nothing to remove; free space F GB
+xur: would remove 1 copy; free space F GB
+  would remove $a  ~/gone-a
+  skipped $prep  ~/gone-prep: a run holds its copy (preparing)
+  skipped $run  ~/gone-run: a run holds its copy (running $$)
+ikora: would remove 2 copies; free space F GB
+  would remove $a  ~/gone-a
+  skipped $stale  ~/gone-stale: its lock is stale (its process $dead is gone); remove it with: ssh ikora@ikora.local 'rm -r ~/work/$stale.lock'
+  would remove $strays  ~/gone-strays
+eris: unreachable
+canned: would remove 1 copy; free space 100.0 GB
+  would remove $a  ~/gone-a
+odd: unexpected answer: Last login: Thu Nov 26 [1mon ttys000 free plenty"
+[ "$code" = 1 ] && [ "$got" = "$want" ] && [ ! -s "$scratch/err" ] || fail "wh clean --dry-run: wanted exit 1 and
+$want
+got exit $code and
+$got
+$(cat "$scratch/err")"
+[ "$(hosts_tree)" = "$before" ] || fail "wh clean --dry-run changed a host: $(diff <(echo "$before") <(hosts_tree))"
+[ -z "$(ls -A "$scratch/tmp")" ] || fail "wh clean --dry-run left $(ls -A "$scratch/tmp") in TMPDIR"
+echo "ok   wh clean --dry-run reports each host in file order, what it would remove and what it would skip, and changes nothing"
+
+# The removal reports the same way, with each host's free space before and after, removes the copies of gone
+# folders and what lies beside them on the hosts that answer, while eris cannot be reached, and leaves every
+# other copy, and every lock but its own, in place. It exits 1, as hosts did not answer as expected.
+code=0
+wh clean >"$scratch/out" 2>"$scratch/err" || code=$?
+got=$(sed -E '/^(cayde|xur|ikora):/s/[0-9]+[.][0-9] GB/F GB/g' "$scratch/out")
+want="cayde: nothing to remove; free space F GB
+xur: removed 1 copy; free space F GB -> F GB
+  removed $a  ~/gone-a
+  skipped $prep  ~/gone-prep: a run holds its copy (preparing)
+  skipped $run  ~/gone-run: a run holds its copy (running $$)
+ikora: removed 2 copies; free space F GB -> F GB
+  removed $a  ~/gone-a
+  skipped $stale  ~/gone-stale: its lock is stale (its process $dead is gone); remove it with: ssh ikora@ikora.local 'rm -r ~/work/$stale.lock'
+  removed $strays  ~/gone-strays
+eris: unreachable
+canned: removed 1 copy; free space 100.0 GB -> 110.5 GB
+  removed $a  ~/gone-a
+odd: unexpected answer: Last login: Thu Nov 26 [1mon ttys000 free plenty"
+[ "$code" = 1 ] && [ "$got" = "$want" ] && [ ! -s "$scratch/err" ] || fail "wh clean: wanted exit 1 and
+$want
+got exit $code and
+$got
+$(cat "$scratch/err")"
+want=$(printf '%s\n' . ./cayde ./ikora ./ikora/work "./ikora/work/$stale" "./ikora/work/$stale.lock" "./ikora/work/$stale.lock/pid" \
+  ./xur ./xur/work "./xur/work/$rel" "./xur/work/$prep" "./xur/work/$prep.lock" "./xur/work/$run" "./xur/work/$run.lock" \
+  "./xur/work/$run.lock/pid" "./xur/work/$run/sub" "./xur/work/$live" ./xur/work/stranger-12345678 | LC_ALL=C sort)
+[ "$(hosts_tree)" = "$want" ] || fail "wh clean left on the hosts
+$(hosts_tree)
+wanted
+$want"
+[ -z "$(ls -A "$scratch/tmp")" ] || fail "wh clean left $(ls -A "$scratch/tmp") in TMPDIR"
+echo "ok   wh clean removes the copies of gone folders on every host that answers, reports each, and leaves the rest"
+
+# A host list narrows wh clean to those hosts, reported in the hosts file's order whatever the list's. With
+# each host answering as expected, it exits 0; a copy a lock holds is reported, not a failure.
+rm -f "$scratch/ssh-calls.targets"
+code=0
+wh clean ikora,cayde >"$scratch/out" 2>"$scratch/err" || code=$?
+got=$(sed -E '/^(cayde|ikora):/s/[0-9]+[.][0-9] GB/F GB/g' "$scratch/out")
+want="cayde: nothing to remove; free space F GB
+ikora: removed 0 copies; free space F GB -> F GB
+  skipped $stale  ~/gone-stale: its lock is stale (its process $dead is gone); remove it with: ssh ikora@ikora.local 'rm -r ~/work/$stale.lock'"
+[ "$code" = 0 ] && [ "$got" = "$want" ] && [ ! -s "$scratch/err" ] || fail "wh clean ikora,cayde: wanted exit 0 and
+$want
+got exit $code and
+$got
+$(cat "$scratch/err")"
+asked=$(LC_ALL=C sort "$scratch/ssh-calls.targets" | paste -sd ' ' -)
+[ "$asked" = "cayde-wsl ikora@ikora.local" ] || fail "wh clean ikora,cayde asked $asked"
+echo "ok   wh clean with a host list asks only those hosts, reports them in file order, and exits 0 when each answers"
+
+# A copy name that a folder still on the laptop maps to stays, even when a gone folder maps to it too. Two
+# paths share a name only when their hashes do, so a shasum that hashes old/twin as twin stands in for that.
+mkdir -p "$laptop/twin" "$scratch/twin-bin"
+jq -nc --arg dir "$laptop/old/twin" '{event: "start", id: "r", at: 5, host: "xur", dir: $dir, sub: "", command: "make", pid: 5}' >>"$log"
+jq -nc --arg dir "$laptop/twin" '{event: "start", id: "r", at: 6, host: "xur", dir: $dir, sub: "", command: "make", pid: 6}' >>"$log"
+twin=$(work_of "$laptop/twin")
+mkdir "$x/$twin"
+cat >"$scratch/twin-bin/shasum" <<SHASUM
+#!/bin/bash
+for file; do [ "\$(cat "\$file")" != "$laptop/old/twin" ] || printf '%s' "$laptop/twin" >"\$file"; done
+exec $(command -v shasum) "\$@"
+SHASUM
+chmod +x "$scratch/twin-bin/shasum"
+code=0
+PATH=$scratch/twin-bin:$PATH wh clean --dry-run xur >"$scratch/out" 2>"$scratch/err" || code=$?
+got=$(sed -E '/^xur:/s/[0-9]+[.][0-9] GB/F GB/g' "$scratch/out")
+want="xur: would remove 0 copies; free space F GB
+  skipped $prep  ~/gone-prep: a run holds its copy (preparing)
+  skipped $run  ~/gone-run: a run holds its copy (running $$)"
+[ "$code" = 0 ] && [ "$got" = "$want" ] || fail "wh clean with a gone folder and a live one of one copy name: wanted exit 0 and
+$want
+got exit $code and
+$got
+$(cat "$scratch/err")"
+echo "ok   a copy name a folder still on the laptop maps to stays, though a gone folder maps to it too"
+
+# Stopped while a host has not answered, wh clean stops that host's ssh and removes its folder of answers.
+mkdir "$scratch/slow-config"
+echo "slow slow@slow.local x86_64 6 16" >"$scratch/slow-config/hosts"
+HOME=$laptop WORKHORSES_CONFIG_DIR=$scratch/slow-config TMPDIR=$scratch/tmp PATH=$scratch/bin:$PATH \
+  "$BASH" "$here/../bin/wh" clean >/dev/null 2>&1 &
+stopped=$!
+for _ in $(seq 50); do [ ! -s "$scratch/slow-pid" ] || break; sleep 0.1; done
+[ -s "$scratch/slow-pid" ] || fail "wh clean never asked the slow host"
+kill -s TERM "$stopped"
+code=0
+wait "$stopped" 2>/dev/null || code=$?
+[ "$code" = 143 ] || fail "wh clean stopped by TERM exited $code, not 143"
+for _ in $(seq 20); do kill -0 "$(cat "$scratch/slow-pid")" 2>/dev/null || break; sleep 0.1; done
+if kill -0 "$(cat "$scratch/slow-pid")" 2>/dev/null; then
+  kill "$(cat "$scratch/slow-pid")"
+  fail "wh clean stopped by TERM left its ssh to the slow host running"
+fi
+[ -z "$(ls -A "$scratch/tmp")" ] || fail "wh clean stopped by TERM left $(ls -A "$scratch/tmp") in TMPDIR"
+echo "ok   wh clean stopped by TERM stops the ssh still asking a host and removes its folder of answers"
+
+[ ! -s "$scratch/ssh-unsafe" ] || fail "wh clean ran an ssh it should not have: $(head -1 "$scratch/ssh-unsafe")"
+echo "ok   every ssh wh clean runs turns agent forwarding off and ends after keepalives go unanswered"
 
 echo "wh clean checks passed"

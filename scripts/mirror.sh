@@ -62,6 +62,22 @@ tailscale_route() {
 # The copy of the repository at $1 on a workhorse, a path under ~: its folder name and a hash of its laptop path.
 work_name() { echo "work/$(printf '%s' "${1##*/}" | tr -c 'A-Za-z0-9._-' '_')-$(printf '%s' "$1" | shasum | cut -c1-8)"; }
 
+# work_name of each path on stdin, one a line and none holding a line break, in the same order: the same tr
+# and shasum, run once for every path, with each path written to a file of its own in the empty folder $1.
+# work_name takes about 30 ms a path, and a run log can name a thousand folders.
+work_names() {
+  local path count=0 bases=()
+  while IFS= read -r path; do
+    count=$((count + 1))
+    printf '%s' "$path" >"$1/$count"
+    bases+=("${path##*/}")
+  done
+  [ "$count" -gt 0 ] || return 0
+  # shellcheck disable=SC2046 # one file name a word
+  paste -d - <(printf '%s\n' "${bases[@]}" | tr -c 'A-Za-z0-9._\n-' '_') <(cd "$1" && shasum $(seq "$count") | cut -c1-8) |
+    sed 's#^#work/#'
+}
+
 # Runs an argv on a workhorse. Each argument is quoted for the host's login shell (zsh on a Mac, which
 # reads ~/.zshenv for PATH; bash on Linux, which reads the top of ~/.bashrc when sshd starts it), so
 # paths and commands cross SSH as data, never as shell text.
@@ -1336,6 +1352,139 @@ done
 [ "$mode" != remove ] || free_space
 SCRIPT
 )
+# Prints the copies on the workhorses that only folders gone from this machine made, as one JSON object of
+# copy name to folder: the folders the run log's start lines name that no longer exist, less any name a
+# folder that still exists maps to as well. A folder that is not an absolute path, or holds a tab or a line
+# break, is left out, so its copy is never touched. work_names hashes the paths in the empty folder $1.
+orphan_copies() {
+  local dirs names dir name
+  dirs=$(read_run_log | jq -r 'select(.event == "start"
+    and (.dir | type == "string" and startswith("/") and (test("[\t\n]") | not))) | .dir' | LC_ALL=C sort -u)
+  if [ -z "$dirs" ]; then
+    echo '{}'
+    return 0
+  fi
+  names=$(work_names "$1" <<<"$dirs")
+  while IFS= read -r dir && IFS= read -r name <&3; do
+    if [ -e "$dir" ]; then printf 'live\t%s\n' "${name#work/}"; else printf 'gone\t%s\t%s\n' "${name#work/}" "$dir"; fi
+  done <<<"$dirs" 3<<<"$names" | jq -Rn '[inputs | split("\t")] | [.[] | select(.[0] == "live") | .[1]] as $live
+    | reduce (.[] | select(.[0] == "gone" and (.[1] | IN($live[]) | not))) as $gone ({}; .[$gone[1]] //= $gone[2])'
+}
+
+# Prints host $1's part of the wh clean report as {ok, text}, from its answer in folder $2 (as clean left it)
+# to clean_on_host in mode $3 for the copies in $4, orphan_copies' object: a line for the host, its copies
+# and free space, then a line for each copy it removed (or would remove), skipped or could not remove. ok is
+# false when the host could not be reached, answered what clean_on_host never says or about a copy it was
+# not asked about, or could not remove a copy whole. What a host sends is data: it is shown only as plain text.
+clean_report() {
+  local host=$1 answers=$2
+  jq -nc --arg host "$host" --arg status "$(cat "$answers/$host.status")" --rawfile answer "$answers/$host" \
+    --arg mode "$3" --argjson dirs "$4" --arg target "$(ssh_target "$host")" --arg home "$HOME" \
+    --arg stale_why "$stale_why" --arg no_pid_why "$no_pid_why" "$plain_jq"'
+    def tilde: if startswith($home + "/") then "~" + .[($home | length):] else . end;
+    def gb: (. / 1048576 * 10 | round) as $tenths | "\($tenths / 10 | floor).\($tenths % 10) GB";
+    def copies: if . == 1 then "1 copy" else "\(.) copies" end;
+    def entry: if test("^free\t[0-9]+$") then {kind: "free", kb: (.[5:] | tonumber)}
+      elif test("^(removed|would|failed|refused)\t[^\t]+$") then split("\t") | {kind: .[0], name: .[1]}
+      elif test("^held\t[^\t]+\t(preparing|running [1-9][0-9]*|stale \($stale_why)|free)$")
+        then split("\t") | {kind: "held", name: .[1], state: .[2]}
+      else null end;
+    def line: ($dirs[.name] | tilde) as $dir
+      | if .kind == "removed" then "removed \(.name)  \($dir)"
+        elif .kind == "would" then "would remove \(.name)  \($dir)"
+        elif .kind == "failed" then "failed \(.name)  \($dir): rm could not remove all of it"
+        elif .kind == "refused" then "refused \(.name)  \($dir): the host takes it for no copy\u0027s name"
+        elif .state == "free" then "skipped \(.name)  \($dir): could not take its lock"
+        elif (.state | startswith("stale ")) then "skipped \(.name)  \($dir): its lock is stale (\(.state[6:]))"
+          + (if .state[6:] == $no_pid_why then ", and its run may still be copying" else "" end)
+          + "; remove it with: ssh \($target) \u0027rm -r ~/work/\(.name).lock\u0027"
+        else "skipped \(.name)  \($dir): a run holds its copy (\(.state))" end;
+    ($answer | rtrimstr("\n") | if . == "" then [] else split("\n") | map(entry) end) as $entries
+    | (if $mode == "remove" then ["removed", "failed", "held", "refused"] else ["would", "held", "refused"] end) as $kinds
+    | (if $mode == "remove" then $entries[1:-1] else $entries[1:] end) as $named
+    | if $status != "0" and $answer == "" then {ok: false, text: "\($host): unreachable"}
+      elif $status != "0" or any($entries[]; . == null) or ($entries | length) < (if $mode == "remove" then 2 else 1 end)
+        or $entries[0].kind != "free" or ($mode == "remove" and $entries[-1].kind != "free")
+        or any($named[]; (.kind | IN($kinds[]) | not) or (.name as $name | $dirs | has($name) | not))
+        or ($named | map(.name) | length) != ($named | map(.name) | unique | length)
+      then {ok: false, text: "\($host): unexpected answer\(if $status != "0" then " (ssh exit \($status))" else "" end): \($answer | plain | .[:200])"}
+      else ($named | map(select(.kind == "removed" or .kind == "would")) | length) as $gone
+        | {ok: all($named[]; .kind != "failed" and .kind != "refused"),
+           text: ([if ($named | length) == 0 then "\($host): nothing to remove; free space \($entries[0].kb | gb)"
+               elif $mode == "remove" then "\($host): removed \($gone | copies); free space \($entries[0].kb | gb) -> \($entries[-1].kb | gb)"
+               else "\($host): would remove \($gone | copies); free space \($entries[0].kb | gb)" end]
+             + [$named[] | "  " + line] | join("\n"))}
+      end'
+}
+
+clean_usage() {
+  echo "usage: wh clean [host[,host...]] [--dry-run]" >&2
+  exit 2
+}
+# A signal stops wh clean and exits $1. The ssh still asking a host goes first: its host side, the connection
+# gone, ends at the next line it writes, freeing any lock it holds. Then the way out removes the answers.
+stop_clean() {
+  trap '' TERM INT HUP
+  # shellcheck disable=SC2046 # one pid a word
+  kill -s TERM $(descendants $$) 2>/dev/null || true
+  exit "$1"
+}
+# Removes from every workhorse, or from the hosts in the comma-separated list given, the copies orphan_copies
+# names, asking every host at once, and prints each host's part of the report in the hosts file's order.
+# --dry-run only reports what it would remove. Exits 1 when a host's part is not ok.
+clean() {
+  local mode=remove list="" listed=0 orphans owner command host report failed=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dry-run) [ "$mode" = remove ] || clean_usage; mode=dry ;;
+      -*) clean_usage ;;
+      *) [ "$listed" = 0 ] || clean_usage; list=$1 listed=1 ;;
+    esac
+    shift
+  done
+  load_hosts || exit 2
+  all_hosts=("${host_names[@]}")
+  [ "$listed" = 0 ] || narrow_hosts "$list" || exit 2
+  if [ ! -f "$run_log" ]; then
+    echo "wh clean: no run log at $run_log, so no copy to remove"
+    return 0
+  fi
+  # Global, not local, as in list_hosts: the EXIT trap removes the folder however this script ends, and
+  # the traps come before mktemp.
+  clean_answers=
+  trap '[ -z "$clean_answers" ] || rm -rf "$clean_answers"' EXIT
+  trap 'stop_clean 143' TERM
+  trap 'stop_clean 130' INT
+  trap 'stop_clean 129' HUP
+  clean_answers=$(mktemp -d "${TMPDIR:-/tmp}/wh-clean.XXXX")
+  mkdir "$clean_answers/names"
+  orphans=$(orphan_copies "$clean_answers/names")
+  if [ "$orphans" = "{}" ]; then
+    echo "wh clean: no folder the run log names is gone from this machine, so no copy to remove"
+    return 0
+  fi
+  jq -r 'keys[]' <<<"$orphans" >"$clean_answers/orphans"
+  owner="$(hostname -s) pid $$ since $(date '+%F %T'): wh clean"
+  # printf -v, not a command substitution, as in remote.
+  printf -v command '%q ' /bin/bash -c "$clean_on_host" _ "$mode" "$owner"
+  # Each host at once, with no bound on how long it may take to remove its copies: a host that stops
+  # answering ends its ssh after a minute of keepalives unanswered.
+  for host in "${all_hosts[@]}"; do
+    {
+      local status=0
+      "${workhorse_ssh[@]}" -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$(ssh_target "$host")" \
+        "$command" <"$clean_answers/orphans" >"$clean_answers/$host" 2>/dev/null || status=$?
+      echo "$status" >"$clean_answers/$host.status"
+    } &
+  done
+  wait
+  for host in "${all_hosts[@]}"; do
+    report=$(clean_report "$host" "$clean_answers" "$mode" "$orphans") || exit 1
+    jq -r .text <<<"$report"
+    [ "$(jq -r .ok <<<"$report")" = true ] || failed=1
+  done
+  return "$failed"
+}
 
 case "${1:-}" in
   run) shift; run "$@" ;;
@@ -1343,5 +1492,6 @@ case "${1:-}" in
   ps) [ $# = 1 ] || { echo "usage: wh ps" >&2; exit 2; }; list_runs ;;
   stop) shift; stop_run "$@" ;;
   hosts) shift; list_hosts "$@" ;;
+  clean) shift; clean "$@" ;;
   *) echo "usage: $0 run [--timeout <seconds>] <host[,host...]|auto> <dir> <command...>" >&2; exit 2 ;;
 esac
