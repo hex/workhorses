@@ -183,6 +183,9 @@ when there is one.
 - Edit on this machine only. Every run resets the copy on the host, which wipes any edit made there.
   A tool that edits a file and then puts back its size and modification time would hide that edit
   from the next run; no normal job does that.
-- Leave the copies under `~/work/` on the hosts in place; other agents reuse them.
+- Never remove the copies under `~/work/` on the hosts by hand; other agents reuse them. After you
+  remove a worktree or a scratch clone that `wh` ran from, run `wh clean`: it removes only the copies
+  of folders gone from this machine, and leaves any that a run holds. It exits 1 when a host did not
+  answer or a copy could not go whole, and the report says which.
 - No sudo or installs outside the copy on a host without asking the user.
 - Bring back logs and reports, not built files.

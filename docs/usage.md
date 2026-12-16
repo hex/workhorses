@@ -1,6 +1,6 @@
 # Using wh
 
-Running and stopping jobs, how `wh` picks a host and what it copies, the run reports, what Claude Code shows while a run goes, and the policy every agent reads.
+Running and stopping jobs, how `wh` picks a host and what it copies, removing old copies, the run reports, what Claude Code shows while a run goes, and the policy every agent reads.
 
 ## Running a job
 
@@ -138,6 +138,41 @@ locks it, copies `.git`, patches the working tree, then runs the command:
   Make the copy from a network that reaches the host directly, or set
   `WORKHORSES_TAILSCALE_FIRST_COPY_MB` to another limit in MB, a whole number from 1 to
   9999999.
+
+## Removing old copies
+
+A copy stays on its host after the folder it came from is gone, so each removed worktree or scratch
+clone that `wh` ran from leaves its copy behind. `wh clean` removes, on every host, the copies of
+the folders that this machine's run log names and that no longer exist here:
+
+```
+alpha: removed 2 copies; free space 41.3 GB -> 52.8 GB
+  removed ai-batch-3f9a1c2e  ~/house/.claude/worktrees/ai-batch
+  skipped lint-9b20d4a7  ~/house/.claude/worktrees/lint: a run holds its copy (running 48213)
+  removed scratch-0c4e77d1  ~/tmp/scratch
+beta: nothing to remove; free space 112.0 GB
+gamma: unreachable
+```
+
+`wh clean alpha,beta` cleans only those hosts. `wh clean --dry-run` lists what it would remove and
+changes nothing.
+
+It never touches a copy that the run log does not name. It removes each copy, and the files `wh`
+keeps beside it, under the copy's lock, as a run takes it, so no run starts on a copy while it goes,
+and `wh hosts` lists the removal as a run meanwhile. A copy that a run holds stays, and so does one
+whose lock is stale; the report names the lock's state and, for a stale lock, the command that
+removes it. The report names a copy that `rm` could not remove whole as failed, and the next run
+there copies it afresh, comparing every file's contents.
+
+A folder counts as gone when nothing exists at its path, so a repository on a disk that is not
+mounted counts as gone too. The free space is the space left on the filesystem that holds the host's
+`~/work`, where 1 GB is 1024³ bytes.
+
+`wh clean` exits 0 when every host answered, copies it skipped included. It exits 1 when a host was
+unreachable or answered something else, which the report shows as plain text, or when `rm` could
+not remove a copy whole; it still cleans the other hosts. It drops a host that stops answering after
+about a minute of silence. It exits 2 on any other argument, an unknown host, or a missing or
+bad hosts file. With no run log, or no folder of it gone, it says so in one line and asks no host.
 
 ## The badge and band
 

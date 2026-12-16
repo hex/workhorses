@@ -109,6 +109,7 @@ each agent.
 | `wh stop <run>` | Stops a run, its job on the host included |
 | `wh hosts` | Shows every workhorse's load and the runs on it |
 | `wh stats` | Reports how the runs went, per host |
+| `wh clean` | Removes the workhorses' copies of folders gone from this machine |
 | `bash provision/sync.sh` | Installs the tools file's tools, and applies host options, on every workhorse |
 
 The exit code is the command's own. `wh` adds a few of its own, these three most often: 124 when
@@ -123,7 +124,7 @@ bar and a Stop button, and `/workhorses` opens a pane with every host's load and
 ## More
 
 - [docs/usage.md](docs/usage.md): running and stopping jobs, how `wh` picks a host, what it copies,
-  `wh hosts` and `wh stats`, the badge, band and pane, and the offload policy
+  `wh hosts`, `wh stats` and `wh clean`, the badge, band and pane, and the offload policy
 - [docs/provisioning.md](docs/provisioning.md): the tools file, the built-in recipes and your own,
   host options and the sudo password
 - [docs/linux-hosts.md](docs/linux-hosts.md): Linux and WSL workhorses
