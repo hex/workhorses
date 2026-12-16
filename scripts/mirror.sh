@@ -1265,6 +1265,78 @@ run_stats() {
     "picks: \(.picks.auto) auto, \(.picks.list) list, \(.picks.named) named (of the \(.picks | add) finished runs that logged how)"' <<<"$report"
 }
 
+# wh clean's work on a host, run by /bin/bash with the copy names on stdin, one a line, mode $1 (remove, or
+# dry to only say what it would remove) and the owner line $2 for the locks it takes. Prints tab-separated
+# lines: "free <KB>", the space left on the filesystem of ~/work, first and, in remove mode, last; between them,
+# for each name in turn, nothing when neither its copy nor a file beside it is in ~/work, else "removed <name>"
+# ("would <name>" in a dry run, which takes no lock and changes nothing), "failed <name>" when rm could not
+# remove all of it, or "held <name> <lock_state>" when a lock is in the way, which stays with the copy; and
+# "refused <name>" for a name that is not a copy's, touching nothing. Each copy goes under a lock taken as a
+# run takes one, which wh hosts lists, its .times first, so a copy left half removed is one the next run
+# treats as new.
+clean_on_host="$lock_state"$'\n'$(cat <<'SCRIPT'
+set -u
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+mode=$1 owner=$2 lock=""
+copy_name='^[A-Za-z0-9._-]+-[0-9a-f]{8}$'
+# The lock and every file a run leaves beside its copy.
+beside=(lock times listing clock limit refused listing.now listing.new)
+# A host that has never run a job has no ~/work yet.
+free_space() {
+  local dir=$HOME/work
+  [ -d "$dir" ] || dir=$HOME
+  printf 'free\t%s\n' "$(df -Pk "$dir" | awk 'NR == 2 {print $4}')"
+}
+# Frees the lock this script took, unless another's is in its place. The owner is read with read, not a
+# command substitution: after a write to the closed connection, bash 3.2 would put the failed text in front of it.
+release() {
+  local mine=""
+  [ -n "$lock" ] || return 0
+  IFS= read -r -d '' mine 2>/dev/null <"$lock/owner" || :
+  [ "$mine" != "$owner"$'\n' ] || rm -rf "$lock"
+  lock=""
+}
+trap 'trap "" PIPE HUP INT TERM; release' EXIT
+# A dropped connection ends this shell by signal, which skips the EXIT trap; exit through it instead.
+trap 'exit 141' PIPE
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+free_space
+while IFS= read -r name; do
+  if ! [[ $name =~ $copy_name ]]; then
+    printf 'refused\t%s\n' "$name"
+    continue
+  fi
+  copy=$HOME/work/$name there=""
+  [ ! -e "$copy" ] || there=yes
+  for file in "${beside[@]}"; do [ ! -e "$copy.$file" ] || there=yes; done
+  [ -n "$there" ] || continue
+  if [ "$mode" != remove ]; then
+    held=$(lock_state "$copy.lock")
+    if [ "$held" = free ]; then printf 'would\t%s\n' "$name"; else printf 'held\t%s\t%s\n' "$name" "$held"; fi
+    continue
+  fi
+  if ! mkdir "$copy.lock" 2>/dev/null; then
+    printf 'held\t%s\t%s\n' "$name" "$(lock_state "$copy.lock")"
+    continue
+  fi
+  lock=$copy.lock
+  echo "$owner" >"$lock/owner"
+  boot=$(wh_boot_id)
+  [ -z "$boot" ] || echo "$boot" >"$lock/boot"
+  # lock_state calls the lock running while this shell lives.
+  echo $$ >"$lock/pid"
+  whole=yes
+  { rm -f "$copy.times" && rm -rf -- "$copy"; } 2>/dev/null || whole=""
+  for file in "${beside[@]}"; do [ "$file" = lock ] || rm -f "$copy.$file" || whole=""; done
+  release
+  if [ -n "$whole" ]; then printf 'removed\t%s\n' "$name"; else printf 'failed\t%s\n' "$name"; fi
+done
+[ "$mode" != remove ] || free_space
+SCRIPT
+)
+
 case "${1:-}" in
   run) shift; run "$@" ;;
   stats) shift; run_stats "$@" ;;
