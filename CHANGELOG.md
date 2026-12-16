@@ -4,7 +4,7 @@ This file lists the notable changes to workhorses, called claude-workhorses befo
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 `YYYY.M.BUILD`, where `BUILD` resets each month.
 
-## Unreleased
+## 2026.12.1
 
 ### Added
 - `wh clean` removes, on every workhorse or the hosts named, the copies of the folders that this
@@ -12,6 +12,8 @@ This file lists the notable changes to workhorses, called claude-workhorses befo
   It reports each copy it removes and each host's free space before and after, and leaves a copy that
   a run holds or a stale lock bars, saying why. `--dry-run` lists what it would remove. Before, those
   copies stayed until someone removed them by hand.
+- The session-start policy and the workhorse skill tell agents to run `wh clean` after they remove a
+  worktree or clone that `wh` ran from.
 
 ### Changed
 - `clean` is a `wh` command, so the hosts file refuses it as a host name, as it refuses `ps`, `stop`,
